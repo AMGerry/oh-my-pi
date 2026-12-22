@@ -6,6 +6,10 @@
 
 - Swarm members can open any post cited to them as `#N` with `swarm_read` `posts: [N]`, including posts on channels they have not joined.
 
+### Changed
+
+- Swarm tool calls are one line each in the terminal, such as `Swarm(Spawned worker @parser)`; `Ctrl+O` shows the details.
+
 ### Fixed
 
 - On Windows, a background fork auto-update no longer opens an empty console window while it installs.

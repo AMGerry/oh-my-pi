@@ -25,7 +25,7 @@
  * Terminal look: `read-group` (`src/ui/styles/transcript/read-group.ts`), fed by {@link ReadGroupTerm}.
  */
 import * as path from "node:path";
-import { type Accessor, computed, type JSXNode, type Signal, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, computed, type JSXNode, nativeRendering, type Signal, signal } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatCount, formatDuration, formatNumber, isRecord, isUrlLikePath, sanitizeText } from "@oh-my-pi/pi-utils";
 import type { TspCardStatus, TspPropNode, TspSpan, TspText, TspTone } from "@oh-my-pi/pi-wire";
@@ -35,7 +35,7 @@ import type { ReadToolDetails } from "../../tools/details/read";
 import { shortenPath } from "../../utils/render-utils";
 import { fileHref, fileNames } from "../tools/file-common";
 import { ContentCode, firstSelectorLine, readLinkPath, splitTarget } from "../tools/read";
-import { summarizeSwarmRead } from "../tools/swarm";
+import { type SwarmCardStatus, summarizeSwarmRead } from "../tools/swarm";
 import { presenterRows } from "./figures/presented-block";
 import { readPeek } from "./messages/read-gallery";
 import { providerDisplayData } from "./provider-text";
@@ -448,10 +448,16 @@ export class ReadGroup {
 	};
 	readonly activityVisible: Accessor<boolean> = () => this.#activityVisible();
 	readonly sealed: Accessor<boolean> = () => this.#sealed();
-	/** Every read draws compact or hidden: the group's block packs against compact neighbours. */
+	/**
+	 * Every read draws compact or hidden, or as a folded board card in the terminal: the group's block
+	 * packs against compact neighbours.
+	 */
 	readonly compact: Accessor<boolean> = computed(() => {
 		const entries = this.#entries();
-		return entries.length > 0 && entries.every(entry => this.presentation(entry) !== "full");
+		const cards = this.board && !this.showContentPreview && !nativeRendering();
+		return (
+			entries.length > 0 && entries.every(entry => (cards && !entry.expanded) || this.presentation(entry) !== "full")
+		);
 	});
 
 	#update(id: string, change: (entry: ReadEntry) => ReadEntry): void {
@@ -756,8 +762,6 @@ export interface ReadTermRow {
 	readonly usage: readonly string[];
 	/** Where the path links: the file read (at its first selected line), else a web URL. */
 	readonly link?: { readonly file?: string; readonly url?: string; readonly line?: number };
-	/** A board read's label: drawn as plain output, never as a path. */
-	readonly label?: true;
 }
 
 /** One content preview. */
@@ -772,8 +776,17 @@ export interface ReadTermPreview {
 	readonly startLine?: number;
 	readonly lineNumbers?: readonly (number | null)[];
 	readonly usage?: string;
-	/** A board read's posts: drawn as its compact board card, not as code. */
-	readonly board?: true;
+}
+
+/** One board read (`swarm_read`): a line saying what it read, over its posts once opened. */
+export interface SwarmReadTermRow {
+	readonly status: SwarmCardStatus;
+	readonly summary: string;
+	readonly text: string;
+	readonly expanded: boolean;
+	/** Folded, the read still shows its first {@link READ_PREVIEW_LINES} rows (`read.toolResultPreview`). */
+	readonly preview: boolean;
+	readonly usage?: string;
 }
 
 /** Terminal-only facts of a read group (`term`). */
@@ -799,6 +812,8 @@ export type ReadGroupTerm = {
 	/** Tree rows (several rows), previews left out. */
 	readonly tree?: readonly ReadTermRow[];
 	readonly previews?: readonly ReadTermPreview[];
+	/** A board read group's reads, in place of the rows and previews. */
+	readonly board?: readonly SwarmReadTermRow[];
 };
 
 /** A path's display parts: `?q=…` queries read like selectors, after the path. */
@@ -834,16 +849,7 @@ function termLink(row: SummaryRow): ReadTermRow["link"] {
 	return line === undefined ? { file } : { file, line };
 }
 
-function termRow(row: SummaryRow, usage: readonly ReadUsageRow[], board = false): ReadTermRow {
-	if (board)
-		return {
-			status: rowStatus(row),
-			path: row.targetPath,
-			url: false,
-			selectors: "",
-			usage: usage.map(usageLine),
-			label: true,
-		};
+function termRow(row: SummaryRow, usage: readonly ReadUsageRow[]): ReadTermRow {
 	const corrected = rowCorrectedFrom(row);
 	const conflicts = rowConflicts(row);
 	const link = termLink(row);
@@ -1159,23 +1165,33 @@ function groupTerm(
 			},
 		};
 	}
+	if (board)
+		return {
+			look: "read-group",
+			...title,
+			board: entries.map((entry): SwarmReadTermRow => {
+				const usage = group.usageOf(entry.id);
+				return {
+					status:
+						entry.status === "error"
+							? "error"
+							: entry.status !== "pending"
+								? "done"
+								: group.sealed()
+									? "cancelled"
+									: "running",
+					summary: summarizeSwarmRead(entry.args, storedResult(entry.result)).summary,
+					text: entry.contentText ?? "",
+					expanded: entry.expanded,
+					preview: group.showContentPreview,
+					...(usage ? { usage: usageLine(usage) } : {}),
+				};
+			}),
+		};
 	const rows = group.rows(entries);
 	const previewed = entries.filter(entry => group.previews(entry));
 	const previews: ReadTermPreview[] = previewed.map(entry => {
 		const usage = group.usageOf(entry.id);
-		if (board) {
-			const [row] = group.rows([entry]);
-			return {
-				status: entry.status,
-				head: termRow(row!, [], true),
-				markdown: false,
-				text: entry.contentText ?? "",
-				path: "",
-				expanded: entry.expanded,
-				board: true,
-				...(usage ? { usage: usageLine(usage) } : {}),
-			};
-		}
 		const split = splitTarget(entry.path);
 		const linkPath = entry.linkPath ?? (path.isAbsolute(split.path) ? split.path : undefined);
 		const head = termRow(
@@ -1209,7 +1225,7 @@ function groupTerm(
 	if (rows.length === 1) {
 		const row = rows[0]!;
 		const rowPreviews = previews.filter((_, i) => row.targets.some(target => target.entry === previewed[i]));
-		const single = rowPreviews.length > 0 ? undefined : termRow(row, group.usageFor(rows).get(0) ?? [], board);
+		const single = rowPreviews.length > 0 ? undefined : termRow(row, group.usageFor(rows).get(0) ?? []);
 		return {
 			look: "read-group",
 			...title,
@@ -1224,7 +1240,7 @@ function groupTerm(
 		look: "read-group",
 		...title,
 		count: rows.length,
-		tree: listed.map((row, index) => termRow(row, usage.get(index) ?? [], board)),
+		tree: listed.map((row, index) => termRow(row, usage.get(index) ?? [])),
 		previews,
 	};
 }

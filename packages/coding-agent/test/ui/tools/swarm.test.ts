@@ -278,7 +278,7 @@ describe("registry", () => {
 });
 
 describe("results", () => {
-	test("the roster heads with the swarm title, cursor and counts, and collapses to four rows", () => {
+	test("the roster heads with the swarm title, cursor and counts, and folds to one line", () => {
 		const status = caseNamed("swarm status");
 		const card = shot(swarmCall("swarm", status.args, { result: status.result }));
 		expect(card.props).toMatchObject({ title: "Swarm", target: "Parser swarm", status: "done" });
@@ -289,13 +289,53 @@ describe("results", () => {
 			"parse-2 · stopped · mock/parent · quota",
 			"old · killed · mock/parent",
 		]);
-		expect(card.rows).toHaveLength(5);
-		expect(card.rows[0]).toContain("Swarm: Parser swarm");
-		expect(card.rows[4]).toBe("1 more lines");
+		expect(card.rows).toEqual([
+			expect.stringMatching(/^● Swarm\(Read swarm status \(board #5\)\) \(.+ to expand\)$/),
+		]);
 
 		const full = shot(swarmCall("swarm", status.args, { result: status.result, expanded: true }));
-		expect(text(full)).toContain("old · killed · mock/parent");
-		expect(text(full)).not.toContain("more lines");
+		expect(full.rows[0]).toBe("● Swarm(Read swarm status (board #5))");
+		expect(full.rows[1]).toBe("  #5 · 4 members");
+		expect(full.rows).toContain("  old · killed · mock/parent");
+	});
+
+	test("the folded line says what each call is doing, did, or could not do", () => {
+		const line = (tool: SwarmToolName, args: unknown, result?: ToolResult): string | undefined =>
+			shot(swarmCall(tool, args, result ? { result } : { started: true }), 200).rows[0]?.replace(
+				/ \(\S+ to expand\)$/,
+				"",
+			);
+		const roster = { title: "T", head: 5, members: [] };
+		const did = (action: string, args: object, extra: object = {}): string | undefined =>
+			line("swarm", { action, ...args }, toolResult({ action, result: { ...roster, ...extra } }));
+
+		expect(line("swarm", { action: "add", name: "lexer" })).toBe("● Swarm(Spawning worker @lexer)");
+		expect(did("add", { name: "lexer", role: "reviewer" }, { added: ["lexer"] })).toBe(
+			"● Swarm(Spawned reviewer @lexer)",
+		);
+		expect(did("add", { name: "p", n: 2 }, { added: ["p-1", "p-2"] })).toBe("● Swarm(Spawned 2 workers @p-1, @p-2)");
+		expect(did("title", { title: "Parser swarm" })).toBe('● Swarm(Titled swarm "Parser swarm")');
+		expect(did("models", {}, { models: [{ model: "a/b", name: "B" }] })).toBe("● Swarm(Listed swarm models)");
+		expect(did("kill", { name: "lexer" }, { killed: ["lexer"] })).toBe("● Swarm(Stopped @lexer)");
+		expect(did("model", { name: "lexer", model: "x/fast:high" })).toBe("● Swarm(Switched @lexer to fast (High))");
+		expect(did("channel", { op: "subscribe", channel: "ui", name: "bob" })).toBe("● Swarm(Added @bob to #ui)");
+
+		const refused = caseNamed("swarm refusal");
+		expect(shot(swarmCall("swarm", refused.args, { result: refused.result })).rows).toEqual([
+			"● Swarm(Could not stop @ghost)",
+			"  Unknown swarm member or group: ghost",
+		]);
+		const read = caseNamed("swarm_read messages");
+		expect(line("swarm_read", { channel: "parser" }, read.result)).toBe(
+			"● Swarm(Read 2 posts in #parser (board #14))",
+		);
+		expect(line("swarm_wait", { mentionsOnly: false })).toBe("● Swarm(Waiting for a new post)");
+		const posted = caseNamed("swarm_post");
+		expect(line("swarm_post", posted.args, posted.result)).toBe(
+			"● Swarm(Posted #6, not delivered to @parse-2: @parse-1 take the lexer keep indent)",
+		);
+		const listed = caseNamed("swarm_schedule list");
+		expect(line("swarm_schedule", listed.args, listed.result)).toBe("● Swarm(Listed 2 scheduled check-ins)");
 	});
 
 	test("an add call names its members and model; its result the members added", () => {
@@ -338,8 +378,8 @@ describe("results", () => {
 		expect(card.props.target).toBe("main");
 		expect(metaOf(card)).toEqual(["2 posts", "read #12", "head #14"]);
 		expect(card.body).toEqual(["#11 coordinator\n@alice go", "#12 alice · parser\nlexer merged"]);
-		expect(card.rows).toContain("#12 alice · parser");
-		expect(card.rows).toContain("lexer merged");
+		expect(card.rows).toContain("  #12 alice · parser");
+		expect(card.rows).toContain("  lexer merged");
 
 		const roster = caseNamed("swarm_read status");
 		expect(shot(swarmCall("swarm_read", roster.args)).props.target).toBe("members");
@@ -372,8 +412,7 @@ describe("results", () => {
 		expect(metaOf(shot(swarmCall("swarm_wait", {}, { result: toolResult({ result: none }) })))[0]).toBe("0 posts");
 		expect(metaOf(shot(swarmCall("swarm", { action: "add", name: "w", tasks: ["only"] })))).toEqual(["1 member"]);
 		const painted = text(shot(swarmCall("swarm_read", {}, { result: toolResult({ result: one }) })));
-		expect(painted).toContain("1 post");
-		expect(painted).not.toContain("1 posts");
+		expect(painted).toContain("Read 1 post (board #3)");
 	});
 });
 
@@ -411,8 +450,7 @@ describe("refusals and failures", () => {
 			swarmCall("swarm_post", { text: "x" }, { result: toolResult({ error: message }, { error: message }, true) }),
 		);
 		expect(runaway.body[0]).toHaveLength(4_096);
-		expect(runaway.rows.length).toBeLessThanOrEqual(5);
-		expect(runaway.rows.at(-1)).toMatch(/^\d+ more lines$/);
+		expect(runaway.rows).toEqual([expect.stringMatching(/ to expand\)$/), expect.stringMatching(/^ {2}boom .*…$/)]);
 	});
 });
 
@@ -493,7 +531,7 @@ describe("width", () => {
 		}
 	});
 
-	test("a 500-member roster collapses to its head, three rows and a remainder, and expands whole", () => {
+	test("a 500-member roster folds to its line and expands whole", () => {
 		const big = {
 			id: BOARD_ID,
 			title: "Big",
@@ -502,10 +540,9 @@ describe("width", () => {
 		};
 		const result = toolResult({ action: "status", result: big });
 		const small = shot(swarmCall("swarm", { action: "status" }, { result }));
-		expect(small.rows).toHaveLength(5);
-		expect(small.rows[4]).toBe("497 more lines");
+		expect(small.rows).toHaveLength(1);
 		expect(small.body).toHaveLength(500);
-		expect(shot(swarmCall("swarm", { action: "status" }, { result, expanded: true })).rows).toHaveLength(501);
+		expect(shot(swarmCall("swarm", { action: "status" }, { result, expanded: true })).rows).toHaveLength(502);
 	});
 });
 
@@ -531,7 +568,9 @@ describe("malformed and unknown data", () => {
 		for (const name of TOOL_NAMES) {
 			for (const details of unusableDetails) {
 				const label = `${name} ${JSON.stringify(details)}`;
-				const card = shot(swarmCall(name, {}, { result: { content: [{ type: "text", text: "plain" }], details } }));
+				const card = shot(
+					swarmCall(name, {}, { result: { content: [{ type: "text", text: "plain" }], details }, expanded: true }),
+				);
 				expect(card.props, label).toMatchObject({ title: LABELS[name], note: "unverified result", status: "done" });
 				expect(card.props.tone, label).toBeUndefined();
 				expect(card.body, label).toEqual(["The result format could not be validated."]);
@@ -565,7 +604,7 @@ describe("malformed and unknown data", () => {
 			for (const args of [undefined, null, "text", { since: -1 }, { since: "3" }, { text: 5 }, { tasks: [1] }]) {
 				const card = shot(swarmCall(name, args));
 				expect(plain(card.props.title), `${name} ${JSON.stringify(args)}`).toBe(LABELS[name]);
-				expect(card.rows[0]).toContain(LABELS[name]);
+				expect(card.rows).toEqual([expect.stringMatching(/^● Swarm\(\S.*\)$/)]);
 			}
 		}
 	});
@@ -596,8 +635,7 @@ describe("a parked swarm_wait", () => {
 		expect(parked.props.took).toBeUndefined();
 		expect(parked.props.term?.running).toBeUndefined();
 		expect(parked.props.term?.startedAt).toBeUndefined();
-		expect(text(parked)).toContain("Swarm wait: after #3");
-		expect(text(parked)).toContain("parked");
+		expect(parked.rows).toEqual(["● Swarm(Waiting for a mention)"]);
 		expect(shot(wait, 100, 60_000).painted).toEqual(parked.painted);
 		expect(parked.props.status).not.toBe(shot(swarmCall("swarm_read", { since: 3 }, { started: true })).props.status);
 	});
@@ -648,7 +686,12 @@ describe("a parked swarm_wait", () => {
 
 describe("summarizeSwarmRead", () => {
 	test("labels a pending read from its arguments", () => {
-		expect(summarizeSwarmRead({ since: 10 })).toEqual({ label: "main · after #10", content: "", error: false });
+		expect(summarizeSwarmRead({ since: 10 })).toEqual({
+			label: "main · after #10",
+			summary: "Reading swarm board",
+			content: "",
+			error: false,
+		});
 		expect(summarizeSwarmRead({ status: true }).label).toBe("members");
 		expect(summarizeSwarmRead({ channel: "" }).label).toBe("Board");
 	});
@@ -657,17 +700,20 @@ describe("summarizeSwarmRead", () => {
 		const read = caseNamed("swarm_read messages");
 		expect(summarizeSwarmRead(read.args, read.result)).toEqual({
 			label: "main · 2 posts · read #12 · head #14",
+			summary: "Read 2 posts (board #14)",
 			content: "#11 coordinator\n@alice go\n#12 alice · parser\nlexer merged",
 			error: false,
 		});
 		const refusal = caseNamed("swarm_read refusal");
 		expect(summarizeSwarmRead(refusal.args, refusal.result)).toEqual({
 			label: "*",
+			summary: "Could not read all channels",
 			content: "All-channel reads require a coordinator, narrator or monitor",
 			error: true,
 		});
 		expect(summarizeSwarmRead({}, { content: [{ type: "text", text: "plain" }] })).toEqual({
 			label: "main · unverified result",
+			summary: "Read swarm board",
 			content: "The result format could not be validated.",
 			error: false,
 		});

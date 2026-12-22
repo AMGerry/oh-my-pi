@@ -9,12 +9,13 @@
  * `Read <path>`, three rows while folded, each followed by its read's usage.
  * A presenter's compact read keeps its glyph and label at the edge over its rows;
  * a concise read (`display.toolActivity: concise`) is its recent-activity row.
- * A board read group (`term.title`, `Swarm read`) draws each read's label as
- * plain output with no link, and its previews as compact board cards.
+ * A board read group (`swarm_read`) is a run of the board tools' one-line cards
+ * (`../tools/swarm`), each over its posts once opened.
  * Reads {@link ReadGroupTerm}.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { languageFromPath } from "@oh-my-pi/pi-tui/text/lang";
 import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
 import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
@@ -26,7 +27,9 @@ import {
 	type ReadStatus,
 	type ReadTermPreview,
 	type ReadTermRow,
+	type SwarmReadTermRow,
 } from "../../transcript/read-group";
+import { expandKeyLabel } from "../../keys/hints";
 import { paintPresenterRows } from "../figures/presented";
 import { recentActivityRow } from "../pickers/agent-hub";
 import { codeCellRows, markdownCellRows } from "../tools/code-cell";
@@ -53,7 +56,6 @@ function link(cx: PaintContext, row: ReadTermRow, text: string): string {
 /** A read's path: dim directory, the name in the file color (a URL whole), muted selectors, then the notes. */
 function readPath(cx: PaintContext, row: ReadTermRow): string {
 	const theme = cx.theme;
-	if (row.label) return theme.fg("toolOutput", row.path || "…");
 	let out = row.path
 		? link(cx, row, row.url ? theme.fg("customMessageLabel", row.path) : pathText(theme, row.path))
 		: theme.fg("toolOutput", "…");
@@ -78,47 +80,57 @@ function previewRows(cx: PaintContext, term: ReadGroupTerm, preview: ReadTermPre
 	const theme = cx.theme;
 	const head = preview.head.path ? `Read ${readPath(cx, preview.head)}` : "Read";
 	const status = preview.status === "success" ? "complete" : preview.status;
-	const rows = preview.board
-		? swarmCardRows(theme, width, {
-				glyph: glyph(cx, preview.status),
-				title: term.title ?? "Read",
-				target: preview.head.path || undefined,
-				meta: [],
-				rows: preview.text ? [preview.text] : [],
-				error: preview.status === "error",
-				expanded: preview.expanded,
-			})
-		: preview.markdown
-			? markdownCellRows(
-					cx,
-					{
-						rendered: preview.text.trim() ? renderMarkdown(preview.text, frameInner(width), { theme }) : [],
-						title: head,
-						status,
-						expanded: preview.expanded,
-						contentMaxLines: READ_PREVIEW_LINES,
-					},
-					width,
-				)
-			: codeCellRows(
-					cx,
-					{
-						code: preview.text,
-						language: languageFromPath(preview.path),
-						title: head,
-						status,
-						expanded: preview.expanded,
-						...(preview.expanded ? {} : { codeMaxLines: READ_PREVIEW_LINES }),
-						...(preview.startLine !== undefined ? { codeStartLine: preview.startLine } : {}),
-						...(preview.lineNumbers ? { codeLineNumbers: preview.lineNumbers } : {}),
-					},
-					width,
-				);
+	const rows = preview.markdown
+		? markdownCellRows(
+				cx,
+				{
+					rendered: preview.text.trim() ? renderMarkdown(preview.text, frameInner(width), { theme }) : [],
+					title: head,
+					status,
+					expanded: preview.expanded,
+					contentMaxLines: READ_PREVIEW_LINES,
+				},
+				width,
+			)
+		: codeCellRows(
+				cx,
+				{
+					code: preview.text,
+					language: languageFromPath(preview.path),
+					title: head,
+					status,
+					expanded: preview.expanded,
+					...(preview.expanded ? {} : { codeMaxLines: READ_PREVIEW_LINES }),
+					...(preview.startLine !== undefined ? { codeStartLine: preview.startLine } : {}),
+					...(preview.lineNumbers ? { codeLineNumbers: preview.lineNumbers } : {}),
+				},
+				width,
+			);
 	if (preview.usage) {
 		const paddingX = terminalPaddingX(3);
 		const pad = " ".repeat(paddingX);
 		rows.push(...wrap(theme.fg("dim", preview.usage), Math.max(1, width - 2 * paddingX)).map(row => pad + row));
 	}
+	return rows;
+}
+
+/** One board read as a `Swarm(…)` card. */
+function boardRows(theme: Theme, read: SwarmReadTermRow, width: number): string[] {
+	const clamped = read.preview && !read.expanded && read.status !== "error";
+	const rows = swarmCardRows(theme, width, {
+		summary: read.summary,
+		more: read.text !== "",
+		rows: read.text ? [read.text] : [],
+		error: read.status === "error",
+		status: read.status,
+		expanded: read.expanded || clamped,
+	});
+	const hidden = clamped ? rows.length - 1 - READ_PREVIEW_LINES : 0;
+	if (hidden > 0) {
+		const more = `  … ${hidden} more line${hidden === 1 ? "" : "s"} (${expandKeyLabel(theme)} to expand)`;
+		rows.splice(1 + READ_PREVIEW_LINES, hidden, truncate(theme.fg("dim", more), width));
+	}
+	if (read.usage) rows.push(...wrap(theme.fg("dim", read.usage), Math.max(1, width - 2)).map(row => `  ${row}`));
 	return rows;
 }
 
@@ -136,6 +148,7 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 				: `${title(cx, term)}${compact.path ? theme.fg("muted", ` ${compact.path}`) : ""}`;
 		return { rows: [truncate(`${mark} ${label}`, width), ...paintPresenterRows(compact.rows, cx)] };
 	}
+	if (term.board) return { rows: term.board.flatMap(read => boardRows(theme, read, width)) };
 	const bullet = theme.symbols.symbol("format.bullet");
 	const pad = " ".repeat(terminalPaddingX());
 	const indent = `${pad}  `;

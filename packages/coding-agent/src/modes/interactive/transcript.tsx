@@ -23,6 +23,7 @@ import {
 	effect,
 	type Host,
 	type JSXNode,
+	nativeRendering,
 	onCleanup,
 	type Signal,
 	signal,
@@ -59,6 +60,7 @@ import { defaultPresenter } from "../../ui/tools/default";
 import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
 import { toolPresenter } from "../../ui/tools/registry";
+import { swarmPresenters } from "../../ui/tools/swarm";
 import type { ToolCommandMounted } from "../../ui/tools/tool-command";
 import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/shell";
 import { holdSettle, mountNode } from "../../ui/shell";
@@ -613,7 +615,10 @@ export class TranscriptPresenter {
 			};
 			return [<ToolBlock call={call} />, notice];
 		};
-		const block = this.#mount(factory, { before, compact: () => call.facts.presentation() !== "full" });
+		// A run of folded `Swarm(…)` cards reads as one list: one line each, no blank rows between.
+		const card = (): boolean =>
+			builtIn && spec.name in swarmPresenters && !nativeRendering() && (call.facts.fold() ?? !call.facts.expanded());
+		const block = this.#mount(factory, { before, compact: () => call.facts.presentation() !== "full" || card() });
 		const settleIfFinal = (result: ToolCallResult, partial: boolean): void => {
 			if (partial) return;
 			if (spec.name === "wait" && result.isError !== true && isWaitingPollDetails(result.details)) return;

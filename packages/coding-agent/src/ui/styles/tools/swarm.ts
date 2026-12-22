@@ -1,68 +1,88 @@
 /**
- * `swarm`: the board tools' compact card. A status line (`✔ Swarm read: main
- * 2 posts · read #12 · head #14`), then the body rows word-wrapped in dim (an
- * error's in the error color). Collapsed, the card keeps its first
- * {@link SWARM_COLLAPSED_LINES} rows, head included, and counts the rest as
- * `N more lines`; expanded, everything shows.
+ * `swarm`: the board tools' card. Folded, one line says what the call did:
  *
- * A pending, running (parked) or cancelled call draws the still pending glyph:
- * the look is not animated, so the transcript never ticks it.
+ * ```
+ * ● Swarm(Spawned worker @parser)
+ * ● Swarm(Read swarm status (board #23)) (ctrl+o to expand)
+ * ```
  *
- * Reads: `title`, `target`, `meta`, `note`, `status`, `tone`, `collapsed`,
- * `term.swarm` ({@link SwarmTerm}).
+ * with the reason on a second line when the call failed. The dot is green once
+ * done, yellow while the call runs and red when it failed, and the expand hint
+ * shows where the body tells more than the line. Expanded, the head's facts and
+ * the word-wrapped body rows follow the line in full.
+ *
+ * The look is not animated, so the transcript never ticks a parked wait.
+ *
+ * Reads: `meta`, `note`, `status`, `tone`, `collapsed`, `term.swarm`
+ * ({@link SwarmTerm}).
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
-import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { SWARM_COLLAPSED_LINES, type SwarmTerm } from "../../tools/swarm";
-import { statusIcon, statusLine } from "./frame";
+import { expandKeyLabel } from "../../keys/hints";
+import type { SwarmCardStatus, SwarmTerm } from "../../tools/swarm";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 
 /** What a board card draws (plain strings; the card styles them). */
-export interface SwarmCardRows {
-	/** Styled head glyph. */
-	readonly glyph: string;
-	readonly title: string;
-	readonly target?: string;
-	/** Head facts, the note last. */
-	readonly meta: readonly string[];
-	readonly rows: readonly string[];
-	readonly error: boolean;
+export interface SwarmCardRows extends SwarmTerm {
+	readonly status: SwarmCardStatus;
+	/** Facts an expanded card adds under its line. */
+	readonly facts?: string;
 	readonly expanded: boolean;
 }
 
-/** A board card's rows at `width`, clamped to {@link SWARM_COLLAPSED_LINES} rows while collapsed. */
+const STATUS_COLORS = { running: "warning", done: "success", error: "error", cancelled: "muted" } as const;
+
+/** `● Swarm(<summary>)`, cut to `width` with the closing bracket and the hint kept. */
+function headLine(theme: Theme, width: number, card: SwarmCardRows): string {
+	const dot = theme.fg(STATUS_COLORS[card.status], theme.symbols.preset === "ascii" ? "*" : "●");
+	const lead = `${dot} ${theme.style("strong", theme.fg("warning", "Swarm"))}${theme.fg("text", "(")}`;
+	const close = theme.fg("text", ")");
+	const hint = card.more && !card.expanded ? theme.fg("dim", ` (${expandKeyLabel(theme)} to expand)`) : "";
+	const bare = width - visibleWidth(lead) - 1;
+	const room = bare - visibleWidth(hint);
+	const fits = room >= Math.min(visibleWidth(card.summary), 24);
+	const summary = theme.fg("text", truncate(card.summary, Math.max(1, fits ? room : bare)));
+	return truncate(`${lead}${summary}${close}${fits ? hint : ""}`, width);
+}
+
+/** A board card's rows at `width`: its line, then the reason of a failure, or everything once expanded. */
 export function swarmCardRows(theme: Theme, width: number, card: SwarmCardRows): string[] {
 	const columns = Math.max(1, width);
-	const head = wrap(
-		statusLine(theme, { glyph: card.glyph, title: card.title, description: card.target, meta: card.meta }),
-		columns,
-	);
+	const inner = Math.max(1, columns - 2);
 	const color = card.error ? "error" : "dim";
-	const body = card.rows.flatMap(row => row.split("\n").flatMap(line => wrap(theme.fg(color, line), columns)));
-	const rows = [...head, ...body];
-	if (card.expanded || rows.length <= SWARM_COLLAPSED_LINES) return rows;
-	const shown = rows.slice(0, SWARM_COLLAPSED_LINES);
-	shown.push(truncate(theme.fg("dim", `${rows.length - shown.length} more lines`), columns));
-	return shown;
+	const reason = card.error ? flattenLine(card.rows.join(" ")) : "";
+	const head = headLine(theme, columns, { ...card, more: card.error ? visibleWidth(reason) > inner : card.more });
+	if (!card.expanded) {
+		return reason ? [head, truncate(`  ${theme.fg(color, truncate(reason, inner))}`, columns)] : [head];
+	}
+	const facts = card.facts ? wrap(theme.fg("muted", card.facts), inner) : [];
+	const body = card.rows.flatMap(row => row.split("\n").flatMap(line => wrap(theme.fg(color, line), inner)));
+	return [head, ...[...facts, ...body].map(row => truncate(`  ${row}`, columns))];
 }
 
 function paintSwarm(node: UiNode, cx: PaintContext): Block {
+	const { theme, width } = cx;
 	const props = toolProps(node);
 	const term = props.term?.swarm as SwarmTerm | undefined;
-	const error = props.tone === "error" || props.status === "error";
-	const glyph = statusIcon(cx, error ? "error" : props.status === "done" ? "success" : "pending");
-	const note = styledText(cx.theme, props.note);
+	const status: SwarmCardStatus =
+		props.tone === "error" || props.status === "error"
+			? "error"
+			: props.status === "done" || props.status === "cancelled"
+				? props.status
+				: "running";
+	const facts = [...(props.meta ?? []), ...(props.note ? [props.note] : [])].map(part => styledText(theme, part));
 	return {
-		rows: swarmCardRows(cx.theme, cx.width, {
-			glyph,
-			title: styledText(cx.theme, props.title),
-			target: props.target === undefined ? undefined : styledText(cx.theme, props.target) || undefined,
-			meta: [...(props.meta ?? []).map(part => styledText(cx.theme, part)), ...(note ? [note] : [])],
+		rows: swarmCardRows(theme, width, {
+			summary: term?.summary ?? styledText(theme, props.title),
+			more: term?.more === true,
 			rows: term?.rows ?? [],
 			error: term?.error === true,
+			status,
+			facts: facts.join(theme.symbols.symbol("sep.dot")),
 			expanded: isExpanded(props),
 		}),
 	};

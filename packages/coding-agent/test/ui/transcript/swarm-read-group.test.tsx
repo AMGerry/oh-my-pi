@@ -1,9 +1,9 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
  * Consecutive `swarm_read` calls gathered in one `ReadGroup({ toolName: "swarm_read" })`:
- * board reads draw as labelled rows (channel, cursor and counts), open to their
- * `#seq` posts, and never carry file links. An ordinary read group keeps its
- * `read` name, title and file links.
+ * a Tern host gets labelled rows (channel, cursor and counts), the terminal one
+ * `Swarm(…)` line each. They open to their `#seq` posts and never carry file
+ * links. An ordinary read group keeps its `read` name, title and file links.
  */
 import { describe, expect, test } from "bun:test";
 import { createRoot, isUiNode, type JSXNode, type UiNode } from "@oh-my-pi/pi-tui";
@@ -149,7 +149,7 @@ describe("a swarm_read group", () => {
 			targetKind: "text",
 			status: "running",
 		});
-		expect(text(view)).toContain("Swarm read parser · after #3");
+		expect(view.rows).toEqual(["● Swarm(Reading #parser)"]);
 	});
 
 	test("one settled read heads with its label, no link and nothing to open", () => {
@@ -159,18 +159,16 @@ describe("a swarm_read group", () => {
 		const view = shot(group);
 		expect(view.props).toMatchObject({ target: LABEL_A, targetKind: "text", status: "done", collapsible: false });
 		expect(view.props.href).toBeUndefined();
-		expect(text(view)).toContain(`Swarm read ${LABEL_A}`);
-		expect(text(view)).not.toContain("take the lexer");
+		expect(view.rows).toEqual([expect.stringMatching(/^● Swarm\(Read 3 posts \(board #3\)\) \(.+ to expand\)$/)]);
 	});
 
-	test("several reads head as 'N reads' over one plain label row each", () => {
+	test("several reads are one label row each to a host and one line each in the terminal", () => {
 		const view = shot(twoReads());
 		expect(view.props).toMatchObject({ target: "2 reads", status: "done" });
 		expect(view.texts.map(item => item.text)).toEqual([LABEL_A, LABEL_B]);
-		expect(view.rows[0]).toContain("Swarm read (2)");
-		expect(text(view)).toContain(LABEL_A);
-		expect(text(view)).toContain(LABEL_B);
-		expect(text(view)).not.toContain("take the lexer");
+		expect(view.rows).toHaveLength(2);
+		expect(view.rows[0]).toContain("Swarm(Read 3 posts (board #3))");
+		expect(view.rows[1]).toContain("Swarm(Read 2 posts in #parser (board #5))");
 	});
 
 	test("with previews on, each read's posts show under its label, clamped while folded and whole once opened", () => {
@@ -182,10 +180,9 @@ describe("a swarm_read group", () => {
 			{ text: POSTS_A, lines: READ_PREVIEW_LINES },
 			{ text: POSTS_B, lines: READ_PREVIEW_LINES },
 		]);
-		expect(text(closed)).toContain("Swarm read: main");
 		expect(text(closed)).toContain("#1 coordinator");
 		expect(text(closed)).not.toContain("#3 carol");
-		expect(text(closed)).toMatch(/\d+ more lines/);
+		expect(text(closed)).toMatch(/… 5 more lines \(.+ to expand\)/);
 
 		group.setExpanded(true);
 		const open = shot(group);
@@ -194,7 +191,7 @@ describe("a swarm_read group", () => {
 			{ text: POSTS_A, lines: undefined },
 			{ text: POSTS_B, lines: undefined },
 		]);
-		for (const line of [...POSTS_A.split("\n"), ...POSTS_B.split("\n")]) expect(open.rows).toContain(line);
+		for (const line of [...POSTS_A.split("\n"), ...POSTS_B.split("\n")]) expect(open.rows).toContain(`  ${line}`);
 		expect(text(open)).not.toContain("more lines");
 
 		group.setExpanded(false);
@@ -208,7 +205,6 @@ describe("a swarm_read group", () => {
 		expect(open.props).toMatchObject({ target: "2 reads", collapsible: true, collapsed: false });
 		expect(open.sections).toEqual([LABEL_A, LABEL_B]);
 		expect(open.texts.map(item => item.text)).toEqual([POSTS_A, POSTS_B]);
-		expect(text(open)).toContain("Swarm read: parser");
 		expect(text(open)).toContain("answer posted");
 
 		group.toggle("", true);
@@ -234,7 +230,7 @@ describe("a swarm_read group", () => {
 		group.updateArgs(ARGS_A, "a");
 		group.setExpanded(true);
 		expect(shot(group).texts).toEqual([]);
-		expect(text(shot(group))).toContain("main · after #0");
+		expect(shot(group).rows).toEqual(["● Swarm(Reading swarm board)"]);
 		group.updateResult(RESULT_A, false, "a");
 		expect(shot(group).texts).toEqual([{ text: POSTS_A, lines: undefined }]);
 		expect(text(shot(group))).toContain("#3 carol");
@@ -247,6 +243,7 @@ describe("a swarm_read group", () => {
 		const alone = shot(group);
 		expect(alone.props).toMatchObject({ status: "error", tone: "error", target: "*" });
 		expect(JSON.stringify(alone.props.meta)).toContain(REFUSAL);
+		expect(alone.rows).toEqual(["● Swarm(Could not read all channels)", `  ${REFUSAL}`]);
 
 		group.updateArgs(ARGS_B, "b");
 		group.updateResult(RESULT_B, false, "b");
@@ -320,7 +317,12 @@ describe("ordinary read groups", () => {
 		const group = fileReads(2);
 		expect(group.toolName).toBe("read");
 		const view = shot(group);
-		expect(view.props).toMatchObject({ name: "read", role: "omp.tool.read", title: "Read", target: "file0.ts, file1.ts" });
+		expect(view.props).toMatchObject({
+			name: "read",
+			role: "omp.tool.read",
+			title: "Read",
+			target: "file0.ts, file1.ts",
+		});
 		expect(view.rows[0]).toContain("Read (2)");
 		expect(text(view)).not.toContain("Swarm read");
 		expect(JSON.stringify(view.tree)).toContain('"href"');
