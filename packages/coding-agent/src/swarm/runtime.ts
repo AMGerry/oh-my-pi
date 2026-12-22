@@ -7,7 +7,7 @@ import type { Model } from "@oh-my-pi/pi-ai";
 import { providerAccountBlockReason } from "@oh-my-pi/pi-ai/error";
 import { AUTO_THINKING } from "../thinking/levels";
 import type { ConfiguredThinkingLevel } from "../utils/render-utils";
-import { getAgentDir, prompt } from "@oh-my-pi/pi-utils";
+import { getAgentDir, normalizePathForComparison, prompt } from "@oh-my-pi/pi-utils";
 import { formatModelStringWithRouting } from "../config/model-resolver";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
 import { IrcBus, type IrcBusApi } from "../irc/bus";
@@ -81,6 +81,13 @@ interface PendingSwarmWait extends SwarmWaitSnapshot {
  */
 function conversationFile(ref: AgentRef | undefined): string | null | undefined {
 	return ref?.session?.sessionFile ?? ref?.sessionFile;
+}
+
+/** Whether two persisted session file paths refer to the same file (case-insensitive on Windows). */
+function sameSessionFile(a: string | null | undefined, b: string | null | undefined): boolean {
+	if (!a || !b) return a === b;
+	if (a === b) return true;
+	return normalizePathForComparison(a) === normalizePathForComparison(b);
 }
 
 /** The refusal every swarm gate gives for a model a provider refused this account on. */
@@ -202,13 +209,16 @@ export class SwarmRuntime implements SwarmApi {
 				this.#observeSession(board, member.name, member, ref);
 				if (member.killed) continue;
 				const current = conversationFile(ref);
-				if (member.sessionFile && current && member.sessionFile !== current) continue;
-				const sessionFile = current ?? member.sessionFile;
+				if (member.sessionFile && current && !sameSessionFile(member.sessionFile, current)) continue;
+				const sessionFile =
+					member.sessionFile && current && sameSessionFile(member.sessionFile, current)
+						? member.sessionFile
+						: (current ?? member.sessionFile);
 				const active = ref.session?.model;
 				const model = active
 					? `${formatModelStringWithRouting(active)}${ref.session?.thinkingLevel ? `:${ref.session.thinkingLevel}` : ""}`
 					: member.model;
-				if (sessionFile !== member.sessionFile || model !== member.model)
+				if (!sameSessionFile(sessionFile, member.sessionFile) || model !== member.model)
 					board.updateMember(member.name, { sessionFile, model });
 				this.notify({ type: "members", swarmId: board.metadata.id });
 			}
@@ -219,7 +229,7 @@ export class SwarmRuntime implements SwarmApi {
 		if (member.role === "coordinator") return;
 		const key = `${board.metadata.id}:${member.agentId}`;
 		const current = conversationFile(ref);
-		const sameFile = !member.sessionFile || !current || member.sessionFile === current;
+		const sameFile = !member.sessionFile || !current || sameSessionFile(member.sessionFile, current);
 		const session = member.killed || !sameFile ? null : ref.session;
 		const previous = this.#sessionObservers.get(key);
 		if (previous?.session === session) return;
@@ -258,7 +268,7 @@ export class SwarmRuntime implements SwarmApi {
 			const existing = this.registry.get(member.agentId);
 			if (existing) {
 				const current = conversationFile(existing);
-				if (current && member.sessionFile && current !== member.sessionFile)
+				if (current && member.sessionFile && !sameSessionFile(current, member.sessionFile))
 					throw new SwarmRefusal(`Agent ${member.agentId} belongs to a different conversation`);
 			} else if (member.sessionFile) {
 				this.registry.registerIfAvailable(
@@ -307,7 +317,7 @@ export class SwarmRuntime implements SwarmApi {
 		if (member.killed || this.#closing.has(member.agentId))
 			throw new SwarmRefusal(`Member ${actor.name} is killed or closing`);
 		const current = conversationFile(this.registry.get(member.agentId));
-		if (current && member.sessionFile && current !== member.sessionFile)
+		if (current && member.sessionFile && !sameSessionFile(current, member.sessionFile))
 			throw new SwarmRefusal("This member's conversation is not active in the native registry");
 		return board;
 	}
@@ -360,7 +370,7 @@ export class SwarmRuntime implements SwarmApi {
 					},
 				});
 			const coordinator = board.member(name);
-			if (coordinator.agentId !== caller.agentId || coordinator.sessionFile !== caller.sessionFile)
+			if (coordinator.agentId !== caller.agentId || !sameSessionFile(coordinator.sessionFile, caller.sessionFile))
 				throw new SwarmRefusal("This board belongs to another coordinator session");
 			if (coordinator.model !== caller.model) board.updateMember(name, { model: caller.model });
 		}
@@ -376,7 +386,7 @@ export class SwarmRuntime implements SwarmApi {
 		if (this.#waiters.has(`${id}:${member.agentId}`) || this.#quota.has(member.agentId)) return "waiting";
 		const ref = this.registry.get(member.agentId);
 		const current = conversationFile(ref);
-		if (current && member.sessionFile && current !== member.sessionFile) return "stopped";
+		if (current && member.sessionFile && !sameSessionFile(current, member.sessionFile)) return "stopped";
 		// A root session is registered as running for its whole life; its live run tells work from idle.
 		if (ref?.kind === "main") return ref.session?.isStreaming ? "working" : "stopped";
 		return ref?.status === "running" ? "working" : "stopped";
@@ -650,7 +660,7 @@ export class SwarmRuntime implements SwarmApi {
 		if (member.killed || this.#closing.has(member.agentId)) return;
 		const ref = this.registry.get(member.agentId);
 		const file = conversationFile(ref);
-		if (file && member.sessionFile && file !== member.sessionFile) return;
+		if (file && member.sessionFile && !sameSessionFile(file, member.sessionFile)) return;
 		const identity = outcome.modelIdentity ?? modelIdentity(member.model);
 		const blockReason = outcome.error === undefined ? undefined : providerAccountBlockReason(outcome.error);
 		// Either the provider refused the account just now, or the swarm's own gate refused a model it already recorded.
@@ -672,7 +682,10 @@ export class SwarmRuntime implements SwarmApi {
 			refused.set(identity, announce);
 		}
 		board.updateMember(name, {
-			sessionFile: file ?? member.sessionFile,
+			sessionFile:
+				member.sessionFile && file && sameSessionFile(member.sessionFile, file)
+					? member.sessionFile
+					: (file ?? member.sessionFile),
 			...(outcome.model ? { model: outcome.model } : {}),
 			error,
 		});
@@ -918,20 +931,21 @@ export class SwarmRuntime implements SwarmApi {
 		if (this.#boards.has(options.id)) throw new Error(`Swarm ${options.id} is already open`);
 		const board = BoardStore.create(dir, options);
 		this.#boards.set(board.metadata.id, board);
-		this.#directories.set(fs.realpathSync(board.dir), board.metadata.id);
+		this.#directories.set(normalizePathForComparison(board.dir), board.metadata.id);
 		this.notify({ type: "members", swarmId: board.metadata.id });
 		return board;
 	}
 
 	open(dir: string): BoardStore {
-		const canonical = fs.realpathSync(path.resolve(dir));
-		const existingId = this.#directories.get(canonical);
+		const canonical = fs.realpathSync.native(path.resolve(dir));
+		const key = normalizePathForComparison(canonical);
+		const existingId = this.#directories.get(key);
 		if (existingId) return this.board(existingId);
 		const board = BoardStore.open(canonical);
 		if (this.#boards.has(board.metadata.id))
 			throw new Error(`Swarm id ${board.metadata.id} belongs to another directory`);
 		this.#boards.set(board.metadata.id, board);
-		this.#directories.set(canonical, board.metadata.id);
+		this.#directories.set(key, board.metadata.id);
 		return board;
 	}
 
@@ -974,7 +988,10 @@ export class SwarmRuntime implements SwarmApi {
 							: undefined;
 					if (member.killed || this.#closing.has(member.agentId))
 						error = `Member ${member.name} is killed or closing`;
-					else if (member.sessionFile && (conversationFile(ref) ?? member.sessionFile) !== member.sessionFile)
+					else if (
+						member.sessionFile &&
+						!sameSessionFile(conversationFile(ref) ?? member.sessionFile, member.sessionFile)
+					)
 						error = `Member ${member.name}'s conversation is not active in the native registry`;
 					// A stopped member is not revived onto a refused model; the post stays on the board for later.
 					else if (refused) error = swarmModelRefusal(refused);
@@ -1045,11 +1062,12 @@ export class SwarmRuntime implements SwarmApi {
 		)
 			return false;
 		const current = conversationFile(ref);
-		if (member.sessionFile && current && member.sessionFile !== current) return false;
+		if (member.sessionFile && current && !sameSessionFile(member.sessionFile, current)) return false;
 		// A board whose console moved to another transcript keeps its schedules quiet until the console returns.
 		const coordinator = board?.listMembers().find(candidate => candidate.role === "coordinator");
 		const consoleFile = coordinator && conversationFile(this.registry.get(coordinator.agentId));
-		if (coordinator?.sessionFile && consoleFile && coordinator.sessionFile !== consoleFile) return false;
+		if (coordinator?.sessionFile && consoleFile && !sameSessionFile(coordinator.sessionFile, consoleFile))
+			return false;
 		return this.#memberState(member, actor.id) !== "working";
 	}
 

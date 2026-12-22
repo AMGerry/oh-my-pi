@@ -195,7 +195,7 @@ export function resolveEquivalentPath(inputPath: string, options?: EquivalentPat
 	// Windows 8.3 aliases survive `realpathSync`; expand them so short and long spellings agree.
 	// Only an existing path can be expanded, so a missing suffix is joined after its ancestor's expansion.
 	try {
-		return expandWindowsLongPath(fs.realpathSync(resolvedPath));
+		return expandWindowsLongPath(stripWindowsExtendedLengthPrefix(fs.realpathSync.native(resolvedPath)));
 	} catch {
 		if (!options?.throughMissing) return resolvedPath;
 	}
@@ -207,7 +207,10 @@ export function resolveEquivalentPath(inputPath: string, options?: EquivalentPat
 		missing.unshift(path.basename(current));
 		current = parent;
 		try {
-			return path.join(expandWindowsLongPath(fs.realpathSync(current)), ...missing);
+			return path.join(
+				expandWindowsLongPath(stripWindowsExtendedLengthPrefix(fs.realpathSync.native(current))),
+				...missing,
+			);
 		} catch {
 			// Keep walking: a higher ancestor may exist.
 		}

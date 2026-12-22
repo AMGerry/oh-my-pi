@@ -19,6 +19,7 @@
 
 ### Fixed
 
+- On Windows, a swarm keeps its members, model picks and worktrees when the same session or folder path is spelled in another case, instead of refusing them as belonging to another conversation or swarm.
 - On Windows, a background fork auto-update no longer opens an empty console window while it installs.
 - `powershell -NoProfile -Command '…'`, `powershell -File script.ps1` and `powershell -EncodedCommand …` now run inside the bash tool instead of failing with `unknown flag`, and the PowerShell tool's help names the PowerShell version that actually runs.
 - Subagents on Windows now find Python and other programs on PATH when omp was started from PowerShell or Windows Terminal, instead of reporting "Python executable not found on PATH".

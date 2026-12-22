@@ -82,7 +82,7 @@ describe("project directory state", () => {
 		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-dirs-containment-"));
 		const candidate = path.join(root, "child");
 		fs.mkdirSync(candidate);
-		const realpath = spyOn(fs, "realpathSync");
+		const realpath = spyOn(fs.realpathSync, "native");
 		try {
 			expect(relativePathWithinRoot(root, candidate)).toBe("child");
 			expect(realpath).toHaveBeenCalledTimes(2);

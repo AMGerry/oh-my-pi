@@ -115,6 +115,18 @@ describe("swarm control", () => {
 		expect(board.member("parse-2").lastReadSeq).toBe(2);
 	});
 
+	it.skipIf(process.platform !== "win32")(
+		"keeps a coordinator on its board when Windows spells the session path in another case",
+		async () => {
+			const f = await fixture();
+			const respelled = { ...f.caller, sessionFile: f.caller.sessionFile.toUpperCase() };
+			expect(await f.runtime.ensure(respelled)).toEqual(f.actor);
+			await expect(
+				f.runtime.ensure({ ...f.caller, sessionFile: path.join(f.caller.cwd, "other.jsonl") }),
+			).rejects.toThrow("belongs to another coordinator session");
+		},
+	);
+
 	it("tombstones groups and permanently reserves member and group names", async () => {
 		const f = await fixture();
 		await f.runtime.add(f.caller, { action: "add", name: "team", brief: "Work", n: 2 }, f.prepare);

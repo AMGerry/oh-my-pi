@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import * as vcs from "@oh-my-pi/pi-natives/vcs";
+import { normalizePathForComparison } from "@oh-my-pi/pi-utils";
 import { withRepoLock } from "../utils/repo-lock";
 import { memberNameSchema, SwarmRefusal, type SwarmMember } from "./types";
 
@@ -24,7 +25,10 @@ export async function createMemberWorkspace(
 	memberNameSchema.assert(name);
 	const source = vcs.requireGit(cwd);
 	const coordinator = vcs.requireGit(coordinatorCwd);
-	if ((await fs.realpath(source.info().commonDir)) !== (await fs.realpath(coordinator.info().commonDir))) {
+	if (
+		normalizePathForComparison(await fs.realpath(source.info().commonDir)) !==
+		normalizePathForComparison(await fs.realpath(coordinator.info().commonDir))
+	) {
 		throw new SwarmRefusal("Member workspaces require the coordinator's Git repository");
 	}
 	return withRepoLock(
@@ -84,15 +88,22 @@ async function settleMemberWorkspace(
 		throw new SwarmRefusal(`Workspace metadata for ${name} is incomplete`);
 	}
 	const expected = path.resolve(swarmDir, "workspaces", name);
-	if (path.resolve(workspacePath) !== expected || workspaceBranch !== `swarm/${swarmId}/${name}`) {
+	if (
+		normalizePathForComparison(workspacePath) !== normalizePathForComparison(expected) ||
+		workspaceBranch !== `swarm/${swarmId}/${name}`
+	) {
 		throw new SwarmRefusal(`Workspace ownership for ${name} does not match its swarm`);
 	}
 	const root = await fs.realpath(path.join(swarmDir, "workspaces"));
 	const actual = await fs.realpath(workspacePath);
-	if (path.dirname(actual) !== root) throw new SwarmRefusal(`Workspace ${name} resolves outside its swarm`);
+	if (normalizePathForComparison(path.dirname(actual)) !== normalizePathForComparison(root))
+		throw new SwarmRefusal(`Workspace ${name} resolves outside its swarm`);
 	const source = vcs.requireGit(workspaceSource);
 	const worker = vcs.requireGit(actual);
-	if ((await fs.realpath(worker.info().commonDir)) !== (await fs.realpath(source.info().commonDir))) {
+	if (
+		normalizePathForComparison(await fs.realpath(worker.info().commonDir)) !==
+		normalizePathForComparison(await fs.realpath(source.info().commonDir))
+	) {
 		throw new SwarmRefusal(`Workspace ${name} belongs to a different repository`);
 	}
 	return withRepoLock(workspaceSource, async () => {
