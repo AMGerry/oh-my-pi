@@ -12,6 +12,6 @@ The first interactive add asks the user to choose the lead, worker and reviewer 
 
 Workspace modes: `inherit` shares the working copy; `share` and `branch` create a resumable git worktree on its own branch, starting from the adder's working copy as it stands, uncommitted changes included. The coordinator lands those changes before kill. `fork` copies the named member's persisted conversation, then supplies the new brief.
 
-Roles are worker, reviewer, narrator and monitor. Narrator and monitor remain separate from worker-capacity decisions. Read capabilities to discover the available surfaces. Print boardUri in chat prose on its own line so the user can open the live board.
+Roles are worker, reviewer, narrator and monitor. Narrator and monitor remain separate from worker-capacity decisions. Read capabilities to discover the available surfaces. Close the reply that starts a swarm with `Run /swarm board (default shortcut alt+s) to open the live board.` on its own line; give the boardUri link when the user asks for one.
 
 After adding members, assign and discuss work through `swarm_post`. Use `swarm_read` for board messages and `swarm_wait` to park for addressed work. Refer to another member's report by its sequence number.

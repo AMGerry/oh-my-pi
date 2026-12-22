@@ -24,6 +24,9 @@ import {
 } from "../session/scheduled-prompts";
 import { getOAuthProviders } from "@oh-my-pi/pi-ai/oauth";
 import { journalJudgmentUsage, resolveJudge, sharedJudgmentCache } from "../judgment";
+import { getSkillSlashCommandName } from "../extensibility/skills";
+import { SwarmRuntime } from "../swarm/runtime";
+import { cfgSwarmEnabled } from "../swarm/settings";
 import type { AgentSession } from "../session/agent-session";
 import type { SessionOAuthAccountList } from "../session/agent-session-types";
 import type { ResetUsageAccount } from "../modes/view-model/overlays/reset-usage-selector";
@@ -58,7 +61,13 @@ import { clearThen, subcommands, thenClear } from "./helpers/spec-handlers";
 import { launchStatsDashboard, parseStatsDashboardArgs, type StatsDashboardArgs } from "./helpers/stats-dashboard";
 import { handleTodoAcp } from "./helpers/todo";
 import { buildUsageReportText } from "./helpers/usage-report";
-import type { ParsedSlashCommand, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
+import type {
+	ParsedSlashCommand,
+	SlashCommandResult,
+	SlashCommandRuntime,
+	SlashCommandSpec,
+	TuiSlashCommandRuntime,
+} from "./types";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { StatsNotice } from "../ui/overlays/panels/stats-notice";
 
@@ -70,6 +79,17 @@ const JOBS_USAGE = "Usage: /jobs [full|kill <id>|kill all]";
 const USAGE_USAGE = "Usage: /usage [show|reset [provider/credential-id|provider/active]]";
 const SCHEDULE_INPUT_HINT = "<2h30m|14:05|reset> <prompt>";
 const SCHEDULE_USAGE = `Usage: /schedule ${SCHEDULE_INPUT_HINT}, /schedule [list] or /schedule cancel <id>|all`;
+/** Whether `text` is a saved board's id, a `swarm://` link or one of the running boards, rather than a task. */
+function namesBoard(text: string): boolean {
+	return (
+		/^swarm:/i.test(text) ||
+		/^swarm-[0-9a-f]{32}$/i.test(text) ||
+		SwarmRuntime.local()
+			.list()
+			.some(board => board.metadata.id === text)
+	);
+}
+
 /** Longest `/schedule reset` waits on a usage refresh before answering from what it already knows. */
 const SCHEDULE_RESET_LOOKUP_MS = 10_000;
 
@@ -772,18 +792,42 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
 		name: "swarm",
 		icon: "agents",
-		description: "Open the live swarm board or choose its models",
-		inlineHint: "[models | id | swarm:// URL]",
+		description: "Hand a task to a swarm of agents, or open its live board",
+		inlineHint: "[task]",
+		subcommands: subcommands({
+			board: ["Open the live board", "[id | swarm:// URL]"],
+			models: "Choose the models new members run on",
+		}),
+		subcommandOptional: true,
 		allowArgs: true,
-		handleTui: async (command, runtime) => {
-			const target = command.args.trim();
+		handleTui: async (command, runtime): Promise<SlashCommandResult> => {
+			const args = command.args.trim();
+			const [verb = "", target = "", ...rest] = args.split(/\s+/);
+			if (
+				args &&
+				!(verb === "models" && target === "") &&
+				!(verb === "board" && rest.length === 0) &&
+				!(target === "" && namesBoard(verb))
+			) {
+				if (!cfgSwarmEnabled.get(runtime.ctx.settings)) {
+					clearSubmittedText(runtime);
+					runtime.ctx.showWarning("Swarm is disabled in Settings.");
+					return;
+				}
+				// The skill briefs the agent as coordinator; with skill commands off, the `swarm` keyword does.
+				const skill = getSkillSlashCommandName({ name: "swarm" });
+				return { prompt: runtime.ctx.skillCommands.has(skill) ? `/${skill} ${args}` : `Use a swarm: ${args}` };
+			}
 			clearSubmittedText(runtime);
-			if (target !== "models") {
-				runtime.ctx.showSwarmBoard(target || undefined);
+			if (verb !== "models") {
+				runtime.ctx.showSwarmBoard((verb === "board" ? target : verb) || undefined);
 				return;
 			}
 			const tool = runtime.ctx.session.getToolByName("swarm");
-			if (!tool) return runtime.ctx.showWarning("The swarm tool is unavailable in this session.");
+			if (!tool) {
+				runtime.ctx.showWarning("The swarm tool is unavailable in this session.");
+				return;
+			}
 			try {
 				const result = await tool.execute(crypto.randomUUID(), { action: "setup" });
 				if (result.isError) runtime.ctx.showWarning(result.details?.error ?? "Swarm model setup failed.");

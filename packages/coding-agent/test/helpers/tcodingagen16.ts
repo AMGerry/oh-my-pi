@@ -229,6 +229,7 @@ export function createInputContext<C extends object = object, S extends object =
 		showUserMessageSelector: vi.fn(),
 		showSessionSelector: vi.fn(),
 		showAgentHub: vi.fn(),
+		returnToSwarmBoard: () => false,
 		unfocusSession: vi.fn(async () => {}),
 		focusParentSession: vi.fn(async () => {}),
 		toggleTodoExpansion: vi.fn(),

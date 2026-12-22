@@ -1,9 +1,9 @@
 /**
- * State of the swarm board sheet: the active tab, its rows (from
- * {@link buildSwarmBoardRows}), the selected row and the chosen action of
- * that row, plus the terminal look's scroll offset. The source is read on
- * open and again on every notification; the selection follows its row key
- * across updates (or the end, when it sat there).
+ * State of the swarm board card a Tern host draws: the active tab, its rows
+ * (from {@link buildSwarmBoardRows}), the selected row and the chosen action
+ * of that row. The source is read on open and again on every notification;
+ * the selection follows its row key across updates (or the end, when it sat
+ * there). The terminal's board is `./swarm-panes`.
  */
 import { type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
 import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
@@ -22,7 +22,7 @@ export const SWARM_TAB_LABELS: Readonly<Record<SwarmBoardTab, string>> = {
 	overview: "Overview",
 };
 
-/** What the sheet reads from and reports to its host. */
+/** What the board reads from and reports to its host. */
 export interface SwarmBoardSourceOptions {
 	readonly getState: () => SwarmBoardState;
 	readonly refresh: () => void;
@@ -31,7 +31,7 @@ export interface SwarmBoardSourceOptions {
 	readonly onCustomPage?: () => void;
 	readonly initialTab?: SwarmBoardTab;
 	readonly since?: number;
-	/** Terminal rows the sheet fills. */
+	/** Terminal rows the board fills. */
 	readonly rows: () => number;
 }
 
@@ -47,14 +47,6 @@ function isTab(value: string): value is SwarmBoardTab {
 export class SwarmBoardModel {
 	/** Bumped on every change the views draw. */
 	readonly rev: Signal<number> = signal(0);
-	/** Terminal look: first content line shown (the painter clamps it). */
-	scroll = 0;
-	/** Terminal look: content lines the body shows (recorded by the painter, for paging). */
-	bodyHeight = 1;
-	/** Terminal look: bring the selected row into view at the next paint. */
-	reveal = true;
-	/** Terminal look: the width of the last paint (a resize reveals the selection again). */
-	paintedWidth = 0;
 	readonly #options: SwarmBoardSourceOptions;
 	#state: SwarmBoardState;
 	#tab: SwarmBoardTab;
@@ -100,29 +92,12 @@ export class SwarmBoardModel {
 	get action(): number {
 		return this.#action;
 	}
-	terminalRows(): number {
-		return this.#options.rows();
-	}
 
 	/** Overview with a custom page revision and a host that can open it. */
 	customPageAvailable(): boolean {
 		return (
 			this.#tab === "overview" && Boolean(this.#state.customPageRevision) && this.#options.onCustomPage !== undefined
 		);
-	}
-
-	/** The footer's key hints, as the selection and tab allow. */
-	hints(): string[] {
-		const actions = this.#rows[this.#selected]?.actions?.length ?? 0;
-		return [
-			"j/k Move",
-			"Tab View",
-			...(actions ? ["Enter Open"] : []),
-			...(actions > 1 ? ["←/→ Action"] : []),
-			...(this.customPageAvailable() ? ["o Page"] : []),
-			"r Refresh",
-			"Esc Close",
-		];
 	}
 
 	/** The source changed: re-read it, keep the selected row (or the end) and redraw. */
@@ -135,7 +110,6 @@ export class SwarmBoardModel {
 		const restored = this.#rows.findIndex(item => item.key === selected);
 		this.#selected = atEnd ? Math.max(0, this.#rows.length - 1) : Math.max(0, restored);
 		this.#action = 0;
-		this.reveal = true;
 		this.#bump();
 	}
 
@@ -152,8 +126,6 @@ export class SwarmBoardModel {
 						this.#rows.findIndex(item => item.key === `post-${seq}`),
 					);
 		this.#action = 0;
-		this.scroll = 0;
-		this.reveal = true;
 		this.#bump();
 	}
 
@@ -168,7 +140,6 @@ export class SwarmBoardModel {
 	select(index: number): void {
 		this.#selected = Math.max(0, Math.min(this.#rows.length - 1, index));
 		this.#action = 0;
-		this.reveal = true;
 		this.#bump();
 	}
 
@@ -192,13 +163,6 @@ export class SwarmBoardModel {
 	cycleAction(step: number): void {
 		const count = this.#rows[this.#selected]?.actions?.length ?? 0;
 		if (count) this.#action = (this.#action + step + count) % count;
-		this.#bump();
-	}
-
-	/** Scroll the terminal body by `delta` lines, leaving the selection where it is. */
-	scrollBy(delta: number): void {
-		this.scroll = Math.max(0, this.scroll + delta);
-		this.reveal = false;
 		this.#bump();
 	}
 
@@ -239,12 +203,6 @@ export class SwarmBoardModel {
 			case "left":
 			case "right":
 				this.cycleAction(key.id === "left" ? -1 : 1);
-				return true;
-			case "pageUp":
-				this.scrollBy(-Math.max(1, this.bodyHeight - 1));
-				return true;
-			case "pageDown":
-				this.scrollBy(Math.max(1, this.bodyHeight - 1));
 				return true;
 		}
 		switch (text) {

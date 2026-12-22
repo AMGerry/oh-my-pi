@@ -108,8 +108,10 @@ import planModeApprovedPrompt from "../prompts/system/plan-mode-approved.md" wit
 import planModeCompactInstructionsPrompt from "../prompts/system/plan-mode-compact-instructions.md" with { type: "text" };
 import type { AgentHubRegistry } from "../registry/agent-hub-types";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
+import { swarmDone } from "../swarm/display";
 import { formatSwarmStatus } from "../swarm/format";
 import { SwarmRuntime } from "../swarm/runtime";
+import type { BoardPost, SwarmSnapshot } from "../swarm/types";
 import { cfgSwarmEnabled } from "../swarm/settings";
 import { isSessionTreeRef } from "../registry/persisted-agents";
 import type { AgentTreeSpend } from "./view-model/overlays/agent-hub-projection";
@@ -464,6 +466,7 @@ import type { Composer } from "../ui/composer";
 import type { DialogVim } from "../ui/composer/vim-editor";
 import { enabledMagicKeywords } from "../ui/composer/magic-keywords";
 import {
+	memberActivity,
 	deferredMaxRows,
 	jobLines,
 	sameJobLines,
@@ -1677,6 +1680,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	#swarmUiUnsubscribe?: () => void;
 	/** The swarm status row as last set (`omp.swarm.status`); empty while hidden. */
 	#swarmStatus = "";
+	/** The board whose tray the user hid, and whether it was done since: new work after that shows it again. */
+	#swarmDismissed: { readonly id: string; done: boolean } | undefined;
+	/** Agents of this session's swarm: the tray lists them in place of the subagents HUD. */
+	#swarmAgents: ReadonlySet<string> = new Set();
 	#agentRegistrySubscriptionTarget?: AgentHubRegistry;
 	/** MCP servers in first-seen order with their connection state. */
 	readonly #mcpStatus = new Map<string, "pending" | "connected" | McpConnectionFailure>();
@@ -1892,6 +1899,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.hud.jobs.onOpen = id => this.showJobsSheet(id);
 		this.hud.subagents.onFocus = id => this.#focusSubagentFromHud(id);
 		this.hud.subagents.onToggle = () => this.#togglePinnedHudExpanded();
+		this.hud.swarm.onOpenBoard = () => this.showSwarmBoard();
+		this.hud.swarm.onDismiss = () => this.#dismissSwarmTray();
+		this.hud.swarm.onOpenMember = id => this.#focusSubagentFromHud(id);
 		this.hud.queue.onEdit = () => this.handleDequeue();
 
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
@@ -4259,8 +4269,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		// (that would re-arm the auto-clear timer).
 		const descriptionsChanged = this.#getActiveSubagentDescriptions().join("\n") !== this.#todoHudSubagentKey;
 		if (descriptionsChanged) this.#renderTodoList();
-		this.#renderSubagentList();
 		this.#syncSwarmStatus();
+		this.#renderSubagentList();
 		if (this.#trayShown()) this.#syncTray();
 	}
 
@@ -4269,7 +4279,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		return SwarmRuntime.local().isPassive(this.focusedAgentId ?? this.session.getAgentId() ?? MAIN_AGENT_ID);
 	}
 
-	/** One row above the editor for this session's live board; it changes with the roster and the unread count. */
+	/**
+	 * This session's live board beside the prompt: the tray under it in the terminal, one row above it
+	 * natively. Both change with the roster and the posts.
+	 */
 	#syncSwarmStatus(): void {
 		const artifactsDir = this.sessionManager.getArtifactsDir();
 		const runtime = SwarmRuntime.local();
@@ -4277,7 +4290,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			artifactsDir && !this.collabGuest && cfgSwarmEnabled.get(this.settings)
 				? runtime.list().find(candidate => path.relative(candidate.dir, path.join(artifactsDir, "swarm")) === "")
 				: undefined;
-		const [title, ...counts] = board ? formatSwarmStatus(runtime.snapshot(board.metadata.id)) : [];
+		const snapshot = board && runtime.snapshot(board.metadata.id);
+		const native = this.shell.native();
+		this.#syncSwarmTray(native ? undefined : snapshot, board?.posts() ?? []);
+		const [title, ...counts] = snapshot && native ? formatSwarmStatus(snapshot) : [];
 		const theme = currentTheme();
 		const line = title
 			? [theme.fg("accent", sanitizeText(title)), ...counts.map(count => theme.fg("muted", count))].join(
@@ -4287,6 +4303,65 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (line === this.#swarmStatus) return;
 		this.#swarmStatus = line;
 		this.setHookWidget("omp.swarm.status", line ? [line] : undefined);
+	}
+
+	#syncSwarmTray(snapshot: SwarmSnapshot | undefined, posts: readonly BoardPost[]): void {
+		const tray = this.hud.swarm;
+		const members = snapshot?.members.filter(member => member.role !== "coordinator") ?? [];
+		this.#swarmAgents = new Set(members.map(member => member.agentId));
+		if (!snapshot || members.length === 0) return tray.set(undefined, []);
+		const done = swarmDone(snapshot.members, posts);
+		const dismissed = this.#swarmDismissed;
+		if (dismissed?.id === snapshot.id) {
+			if (done) dismissed.done = true;
+			else if (dismissed.done) this.#swarmDismissed = undefined;
+			if (this.#swarmDismissed) return tray.set(undefined, []);
+		}
+		const runtime = SwarmRuntime.local();
+		const working = members.filter(member => member.state === "working" && !runtime.isPassive(member.agentId));
+		const latest = posts.findLast(post => post.kind !== "brief");
+		const listed = cfgDisplayPinnedAgents.get(settings) === "off" ? [] : working;
+		batch(() => {
+			tray.boardKey.set(actionKey("app.swarm.board", this.keybindings) || undefined);
+			tray.dismissKey.set(actionKey("app.swarm.dismiss", this.keybindings) || undefined);
+			tray.set(
+				{
+					title: snapshot.title,
+					posts: snapshot.head,
+					...(latest ? { latest: { agent: latest.agent, text: latest.text } } : {}),
+					state: done ? "done" : working.length ? "working" : "idle",
+					failed: members.filter(member => member.error && member.state !== "killed").length,
+				},
+				listed.map(member => {
+					const session = this.#observerRegistry.getSession(member.agentId);
+					const activity = memberActivity(session);
+					const started =
+						session?.progress && session.progressAt !== undefined
+							? session.progressAt - session.progress.durationMs
+							: undefined;
+					return {
+						id: member.agentId,
+						name: member.name,
+						role: member.role,
+						...(activity ? { activity } : {}),
+						...(started !== undefined ? { startedAt: started } : {}),
+					};
+				}),
+			);
+		});
+	}
+
+	/** Hide the tray until the swarm has finished and starts on something new. */
+	#dismissSwarmTray(): void {
+		const artifactsDir = this.sessionManager.getArtifactsDir();
+		const board =
+			artifactsDir &&
+			SwarmRuntime.local()
+				.list()
+				.find(candidate => path.relative(candidate.dir, path.join(artifactsDir, "swarm")) === "");
+		if (!board) return;
+		this.#swarmDismissed = { id: board.metadata.id, done: false };
+		this.#syncSwarmStatus();
 	}
 
 	#cancelObserverUiSyncTimer(): void {
@@ -4359,7 +4434,12 @@ export class InteractiveMode implements InteractiveModeContext {
 				: subagentEntries(
 						this.#observerRegistry
 							.getSessions()
-							.filter(session => this.collabGuest || !SwarmRuntime.local().isPassive(session.id)),
+							.filter(
+								session =>
+									this.collabGuest ||
+									(!SwarmRuntime.local().isPassive(session.id) &&
+										(this.shell.native() || !this.#swarmAgents.has(session.id))),
+							),
 						cfgTaskShowResolvedModelBadge.get(settings),
 					);
 		batch(() => {
@@ -7691,6 +7771,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	showSwarmBoard(url?: string): void {
 		this.#selectorController.showSwarmBoard(url);
+	}
+
+	returnToSwarmBoard(): boolean {
+		return this.#selectorController.returnToSwarmBoard();
 	}
 
 	async runDebugTool(id: string): Promise<void> {

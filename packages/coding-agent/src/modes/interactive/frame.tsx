@@ -52,6 +52,8 @@ import {
 	StatusHud,
 	StatusHudModel,
 	SubagentHud,
+	SwarmTray,
+	SwarmTrayModel,
 	SubagentHudModel,
 	TodoHud,
 	TodoHudModel,
@@ -245,6 +247,7 @@ export class AppFrame {
 			),
 			todo,
 			subagents: new SubagentHudModel(),
+			swarm: new SwarmTrayModel(),
 			queue: new QueueModel(),
 			modelCycle: new ModelCycleModel(),
 			widgets: new HookWidgetsModel(),
@@ -253,6 +256,10 @@ export class AppFrame {
 			pills: new HudPillsModel(),
 			tray: new TrayModel(),
 		};
+		// Before the app's own composer keys: Enter on a tray row opens it instead of submitting.
+		this.composer.addKeyHandler(key =>
+			this.hud.swarm.onKey(key, this.composer.text() === "" && !this.composer.completing()),
+		);
 		this.#mountDock();
 		if (!options.quiet) this.showWelcome();
 	}
@@ -625,6 +632,7 @@ export class AppFrame {
 				{/* A waiting tool approval shares the composer's column, over the editor that takes its typing. */}
 				{dock.slot("approval").view}
 				{() => this.editorArea() ?? this.composer.node}
+				{() => (this.shell.native() ? undefined : <SwarmTray model={hud.swarm} />)}
 				{/* Tern draws omp's composer with its own bar: the terminal status bar is the terminal's. */}
 				{() => (this.shell.native() ? undefined : this.#statusPanel())}
 			</col>

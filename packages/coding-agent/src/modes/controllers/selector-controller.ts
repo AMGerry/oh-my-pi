@@ -202,6 +202,7 @@ import { cfgMotionResolved, cfgTreeFilterMode } from "../settings";
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
 import { getCurrentThemeName, isLightTheme, previewTheme } from "../../ui/theme/service";
 import { SwarmBoard, type SwarmBoardHandle } from "../../ui/overlays/panels/swarm-board";
+import type { SwarmPanesView } from "../../ui/overlays/panels/swarm-panes";
 import { getSwarmMemberContext } from "../../swarm/context";
 import { SwarmCustomPageServer } from "../../swarm/custom-page";
 import { cfgSwarmBoardMaxBytes, cfgSwarmBoardTab, cfgSwarmEnabled } from "../../swarm/settings";
@@ -290,6 +291,8 @@ export class SelectorController {
 	#agentHub: AgentHubHandle | undefined;
 	/** The open swarm board's handle (deep links into the open board). */
 	#swarmBoard: SwarmBoardHandle | undefined;
+	/** The board a member's conversation was opened from, and how it stood, for Esc to go back to. */
+	#swarmReturn: { readonly agentId: string; readonly id: string; readonly view: SwarmPanesView } | undefined;
 	/** The board the sheet reads; kept across reopenings of the same board, disposed by {@link closeSwarmBoard}. */
 	#swarmSource: SwarmBoardSource | undefined;
 	#swarmPage: SwarmCustomPageServer | undefined;
@@ -2916,7 +2919,9 @@ export class SelectorController {
 		} else if (safe.type === "open_conv") {
 			const selected = source.getState().members.find(candidate => candidate.name === safe.target);
 			if (!selected) throw new Error(`Unknown swarm member: ${safe.target}`);
+			const view = this.#swarmBoard?.view();
 			this.#dismissSwarmBoard();
+			this.#swarmReturn = view && { agentId: selected.agentId, id: source.getState().id, view };
 			void this.ctx.focusAgentSession(selected.agentId).catch((error: unknown) => {
 				this.ctx.showError(`Could not open ${selected.name}: ${String(error)}`);
 			});
@@ -2937,17 +2942,28 @@ export class SelectorController {
 		}
 	}
 
-	/** Close the board sheet, keeping its source for a reopening. */
+	/** Reopen the board a member's conversation was opened from, as it was; false when the viewed one was not. */
+	returnToSwarmBoard(): boolean {
+		const back = this.#swarmReturn;
+		this.#swarmReturn = undefined;
+		if (!back || back.agentId !== this.ctx.focusedAgentId || !cfgSwarmEnabled.get(this.ctx.settings)) return false;
+		void this.ctx.unfocusSession().then(() => this.showSwarmBoard(formatSwarmUrl({ id: back.id }), back.view));
+		return true;
+	}
+
+	/** Close the board, keeping its source for a reopening. */
 	#dismissSwarmBoard(): void {
 		const menu = this.#openMenus.get("swarm-board");
 		if (menu) this.#closeMenu(menu);
 	}
 
 	/**
-	 * The swarm board sheet for this session's board, or the board a `swarm://` link (`url`, scheme
-	 * optional) names, on its tab and `since` cursor. A repeat request for the open board reuses it.
+	 * The swarm board for this session's swarm, or the one a `swarm://` link (`url`, scheme optional)
+	 * names, on its tab and `since` cursor or as `view` left it. A repeat request for the open board
+	 * reuses it.
 	 */
-	showSwarmBoard(url?: string): void {
+	showSwarmBoard(url?: string, view?: SwarmPanesView): void {
+		this.#swarmReturn = undefined;
 		if (!cfgSwarmEnabled.get(this.ctx.settings)) {
 			this.ctx.showWarning("Swarm is disabled in Settings.");
 			return;
@@ -3024,6 +3040,7 @@ export class SelectorController {
 						onCustomPage,
 						initialTab: target?.tab ?? cfgSwarmBoardTab.get(this.ctx.settings),
 						since,
+						...(view ? { view } : {}),
 						rows: () => size().rows,
 						ref: handle => {
 							board = handle;
@@ -3042,7 +3059,7 @@ export class SelectorController {
 		}
 	}
 
-	/** Close the board sheet and release its source and custom page server. */
+	/** Close the board and release its source and custom page server. */
 	closeSwarmBoard(): void {
 		this.#dismissSwarmBoard();
 		this.#swarmBoard = undefined;

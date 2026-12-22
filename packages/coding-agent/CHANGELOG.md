@@ -2,12 +2,19 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- `app.swarm.board` opens the swarm board with `Alt+S` instead of `Alt+B`, which is the prompt's word-left key again. `/swarm <words>` now starts a swarm on that task; open a board with `/swarm`, `/swarm board`, its id or its `swarm://` link.
+
 ### Added
 
+- `/swarm <task>` hands a task to a swarm, `/swarm board` opens its live board.
+- A live swarm shows under the prompt in the terminal: its latest post and post count, then the members at work with what each is doing and for how long. `Down` from an empty prompt and `Enter`, or a click, open the board or a member; `Alt+X` hides it.
 - Swarm members can open any post cited to them as `#N` with `swarm_read` `posts: [N]`, including posts on channels they have not joined.
 
 ### Changed
 
+- The swarm board fills the terminal with a roster, the posts and the selected message, plus an overview of the plan in tall windows. `Tab` moves between them, `p` shows one member's posts, `f` follows new posts, `z` zooms, and `Esc` in a member's conversation opened with `o` returns to the board as you left it.
 - Swarm tool calls are one line each in the terminal, such as `Swarm(Spawned worker @parser)`; `Ctrl+O` shows the details.
 
 ### Fixed

@@ -7,6 +7,7 @@ export * from "./progress";
 export * from "./queue";
 export * from "./status";
 export * from "./subagents";
+export * from "./swarm-tray";
 export * from "./tape";
 export * from "./todo";
 export * from "./tray";

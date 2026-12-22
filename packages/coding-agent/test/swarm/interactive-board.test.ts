@@ -1,17 +1,15 @@
 /**
- * The swarm board inside the real interactive mode on an in-memory terminal: opening it (Alt+B,
- * `/swarm`, a painted `swarm://` link), live updates, Escape back to the composer, the
- * `swarm.enabled` gate, the custom page and its navigation back into the board, and the swarm
- * status row above the composer.
+ * The swarm board inside the real interactive mode on an in-memory terminal: opening it (Alt+S,
+ * `/swarm board`, a painted `swarm://` link), live updates, Escape back to the composer, a member's
+ * conversation and back, `/swarm <task>`, the `swarm.enabled` gate, the custom page and its navigation
+ * back into the board, and the swarm tray under the composer.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import type { UiNode } from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
 import { routedLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { ModelRegistry } from "../../src/config/model-registry";
 import { resetSettingsForTest, Settings } from "../../src/config/settings";
@@ -25,9 +23,12 @@ import { executeBuiltinSlashCommand } from "../../src/slash-commands/builtin-reg
 import { BoardStore } from "../../src/swarm/board-store";
 import { SwarmRuntime } from "../../src/swarm/runtime";
 import { cfgSwarmBoardTab, cfgSwarmEnabled } from "../../src/swarm/settings";
+import type { SwarmPanesModel } from "../../src/ui/overlays/panels/swarm-panes";
+import { termOf } from "../../src/ui/styles/panels/common";
 import { initTheme } from "../../src/ui/theme/service";
 import { EventBus } from "../../src/utils/event-bus";
 import * as externalOpener from "../../src/utils/open";
+import { TASK_SUBAGENT_PROGRESS_CHANNEL } from "../../src/task/session-observer-registry";
 import { createModeTerminal, type ModeTerminal, pressKey, renderRows } from "../helpers/mode-terminal";
 import { addWorker, makeMember, SWARM_CAPABILITIES } from "./fixtures";
 
@@ -38,6 +39,7 @@ let mode: InteractiveMode;
 let term: ModeTerminal;
 let runtime: SwarmRuntime;
 let store: BoardStore;
+let bus: EventBus;
 
 const actor = { id: "test-swarm", name: "coordinator", agentId: "coordinator-agent" };
 
@@ -70,7 +72,8 @@ beforeEach(async () => {
 	runtime = SwarmRuntime.local();
 	runtime.open(store.dir);
 	term = createModeTerminal({ columns: 80, rows: 24 });
-	mode = new InteractiveMode(session, "test", () => {}, undefined, undefined, new EventBus(), term.frame);
+	bus = new EventBus();
+	mode = new InteractiveMode(session, "test", () => {}, undefined, undefined, bus, term.frame);
 	await mode.init({ suppressWelcomeIntro: true });
 	void mode.getUserInput();
 	await term.settle();
@@ -133,40 +136,16 @@ function boardLayer(): UiNode {
 	return layer;
 }
 
-function boardPart(key: string): UiNode {
-	const node = findNode(board(), candidate => candidate.key() === key);
-	if (!node) throw new Error(`the board has no ${key} node`);
-	return node;
-}
-
-/** The active tab, as the board's tab strip reports it. */
-function boardTab(): unknown {
-	return Reflect.get(boardPart("tabs").props(), "active");
-}
-
-/** The selected row key, as the board's feed reports it. */
-function selectedKey(): unknown {
-	return Reflect.get(boardPart("feed").props(), "selected");
-}
-
-/** The board's row keys in display order. */
-function rowKeys(): (string | undefined)[] {
-	return boardPart("feed")
-		.children()
-		.map(item => item.key());
-}
-
-/** A Tern button press on the board (`navigate:…`, `close`, `refresh`, `custom-page`). */
-function boardAction(act: string): void {
-	const root = board();
-	bubbleEvent(pathTo([root], root), { type: "action", key: "", act, mods: [] });
+/** The state the board draws. */
+function panes(): SwarmPanesModel {
+	return termOf<{ model: SwarmPanesModel }>(board()).model!;
 }
 
 const composerFocused = (): boolean => mode.shell.focused() === mode.composer.field;
 
 describe("interactive swarm board", () => {
-	it("opens with Alt+B, paints live updates, and restores the composer on Escape", async () => {
-		term.press("alt+b");
+	it("opens with Alt+S, paints live updates, and restores the composer on Escape", async () => {
+		term.press("alt+s");
 		await until(() => boardNode() !== undefined);
 		expect(composerFocused()).toBe(false);
 		await runtime.post(actor, "Live update from the native board");
@@ -183,12 +162,71 @@ describe("interactive swarm board", () => {
 		cfgSwarmBoardTab.set(mode.settings, "members");
 		expect(await executeBuiltinSlashCommand("/swarm", { ctx: mode })).toBe(true);
 		const opened = boardLayer();
-		expect(boardTab()).toBe("members");
+		expect(panes().tab).toBe("members");
 		mode.showSwarmBoard("swarm://test-swarm?tab=overview");
 		expect(boardLayer()).toBe(opened);
 		expect(mode.shell.overlays.nodes()).toHaveLength(1);
-		expect(boardTab()).toBe("overview");
+		expect(panes().tab).toBe("overview");
 		await mode.prepareSessionSwitch();
+		expect(boardNode()).toBeUndefined();
+	});
+
+	it("opens the board for `/swarm board` and a board id, and hands any other words to the agent as a task", async () => {
+		for (const command of [
+			"/swarm board",
+			"/swarm board test-swarm",
+			"/swarm test-swarm",
+			"/swarm swarm://test-swarm",
+		]) {
+			expect(await executeBuiltinSlashCommand(command, { ctx: mode })).toBe(true);
+			expect(panes().state.id, command).toBe("test-swarm");
+			pressKey(mode.shell, "escape");
+			expect(boardNode()).toBeUndefined();
+		}
+		const task = "board games need a new rules engine";
+		mode.skillCommands.delete("skill:swarm");
+		expect(await executeBuiltinSlashCommand(`/swarm ${task}`, { ctx: mode })).toBe(`Use a swarm: ${task}`);
+		mode.skillCommands.set("skill:swarm", {
+			name: "swarm",
+			description: "",
+			filePath: "",
+			baseDir: "",
+			source: "test",
+		});
+		expect(await executeBuiltinSlashCommand(`/swarm ${task}`, { ctx: mode })).toBe(`/skill:swarm ${task}`);
+		expect(boardNode()).toBeUndefined();
+	});
+
+	it("goes to a member's conversation with o and back to the board as it was with Escape", async () => {
+		addWorker(runtime.board("test-swarm"), "alice");
+		const alice = { id: "test-swarm", name: "alice", agentId: "alice-agent" };
+		for (const text of ["First", "Second", "Third"]) await runtime.post(alice, text);
+		const viewed: string[] = [];
+		let focused: string | undefined;
+		vi.spyOn(mode, "focusAgentSession").mockImplementation(async id => {
+			viewed.push(id);
+			focused = id;
+		});
+		vi.spyOn(mode, "unfocusSession").mockImplementation(async () => {
+			focused = undefined;
+		});
+		Object.defineProperty(mode, "focusedAgentId", { get: () => focused });
+
+		mode.showSwarmBoard();
+		for (const key of ["k", "p", "z", "o"]) pressKey(mode.shell, key);
+		expect(viewed).toEqual(["alice-agent"]);
+		expect(boardNode()).toBeUndefined();
+		await until(composerFocused);
+		term.press("escape");
+		await until(() => boardNode() !== undefined);
+		expect(focused).toBeUndefined();
+		expect(panes().view()).toMatchObject({ filter: "alice", zoomed: true, seq: 2, follow: false });
+
+		// A conversation opened some other way goes back to the chat.
+		for (const _ of [1, 2, 3]) pressKey(mode.shell, "escape");
+		focused = "alice-agent";
+		term.press("escape");
+		await until(() => focused === undefined);
 		expect(boardNode()).toBeUndefined();
 	});
 
@@ -229,14 +267,16 @@ describe("interactive swarm board", () => {
 
 		click("Open board");
 		await until(() => boardNode() !== undefined);
-		expect(boardTab()).toBe("overview");
+		expect(panes().tab).toBe("overview");
 		term.press("escape");
 		await until(() => boardNode() === undefined);
 
 		await term.waitFor(screen => screen.some(line => line.includes("swarm://test-swarm?tab=members")));
+		// The chat's own frame, whose links take clicks again, follows the board's last one.
+		await term.settle();
 		click("swarm://test-swarm?tab=members");
 		await until(() => boardNode() !== undefined);
-		expect(boardTab()).toBe("members");
+		expect(panes().tab).toBe("members");
 	});
 
 	it("gates commands, keybindings and link routing with swarm.enabled", async () => {
@@ -248,14 +288,16 @@ describe("interactive swarm board", () => {
 		expect(boardNode()).toBeUndefined();
 		expect(routedLinkSchemes()).not.toContain("swarm");
 
-		// Alt+B falls through to the composer (word left) while swarm is off.
+		// Alt+S does nothing while swarm is off, and Alt+B is the composer's own word left.
 		await until(composerFocused);
 		mode.composer.setText("alpha beta");
+		term.press("alt+s");
 		term.press("alt+b");
 		term.type("|");
 		await until(() => mode.composer.text() === "alpha |beta");
 		expect(boardNode()).toBeUndefined();
 		await executeBuiltinSlashCommand("/swarm", { ctx: mode });
+		expect(await executeBuiltinSlashCommand("/swarm fix the tests", { ctx: mode })).toBe(true);
 		expect(boardNode()).toBeUndefined();
 		mode.showSwarmBoard("swarm://test-swarm");
 		expect(boardNode()).toBeUndefined();
@@ -263,7 +305,7 @@ describe("interactive swarm board", () => {
 		cfgSwarmEnabled.set(mode.settings, true);
 		await Promise.resolve();
 		expect(routedLinkSchemes()).toContain("swarm");
-		term.press("alt+b");
+		term.press("alt+s");
 		await until(() => boardNode() !== undefined);
 	});
 });
@@ -320,7 +362,8 @@ describe("interactive custom page", () => {
 		const report = vi.spyOn(mode, "showCommandReport");
 		const opened = vi.spyOn(externalOpener, "openPath").mockImplementation(() => {});
 		mode.showSwarmBoard("swarm://test-swarm?tab=overview");
-		boardAction(`navigate:attention-artifact:${encodeURIComponent(`file:${file}`)}`);
+		while (panes().overview[panes().overviewIndex]?.key !== "attention-artifact") pressKey(mode.shell, "j");
+		pressKey(mode.shell, "enter");
 		expect(report).toHaveBeenCalledTimes(1);
 		const options = report.mock.calls[0]![0];
 		expect(options.title).toBe("example.html");
@@ -330,13 +373,9 @@ describe("interactive custom page", () => {
 });
 
 describe("interactive custom page navigation", () => {
-	// Four posts and a coordinator cursor at #2: the board puts its Unread divider before #3.
-	const ROWS = ["post-1", "post-2", "unread", "post-3", "post-4"];
-
 	/** Open the page from the Overview tab the way the "o" key does; its URL is the one handed to the opener. */
 	async function openPage(): Promise<{ sheet: UiNode; url: string }> {
 		for (const text of ["First", "Second", "Third", "Fourth"]) await runtime.post(actor, text);
-		await runtime.read(actor, { since: 0, limit: 2 });
 		fs.writeFileSync(path.join(store.dir, "view.html"), "<h2>Native custom page</h2>");
 		const opened = vi.spyOn(externalOpener, "openPath").mockImplementation(() => {});
 		mode.showSwarmBoard("swarm://test-swarm?tab=overview");
@@ -356,35 +395,23 @@ describe("interactive custom page navigation", () => {
 		});
 	}
 
-	it("selects the quoted post on the open board and keeps the Unread divider before the same post", async () => {
+	it("selects the quoted post on the open board", async () => {
 		const { sheet, url } = await openPage();
-		expect(boardTab()).toBe("overview");
-
-		// From Overview the quoted post opens the Board tab on that post.
-		expect((await fromPage(url, 1)).status).toBe(204);
-		expect(boardLayer()).toBe(sheet);
-		expect(boardTab()).toBe("board");
-		expect(selectedKey()).toBe("post-1");
-		expect(rowKeys()).toEqual(ROWS);
-
-		// From the Board tab the divider holds its place while the selection moves in both directions.
-		pressKey(mode.shell, "G");
-		expect(selectedKey()).toBe("post-4");
+		expect(panes().tab).toBe("overview");
 		for (const target of [1, 3, 2]) {
 			expect((await fromPage(url, target)).status).toBe(204);
 			expect(boardLayer()).toBe(sheet);
-			expect(selectedKey()).toBe(`post-${target}`);
-			expect(rowKeys()).toEqual(ROWS);
+			expect(panes().tab).toBe("board");
+			expect(panes().post?.seq).toBe(target);
 		}
 
-		// A post that arrives while the board is open is quotable, and the divider still precedes #3.
+		// A post that arrives while the board is open is quotable.
 		await runtime.post(actor, "Fifth");
 		expect((await fromPage(url, 5)).status).toBe(204);
-		expect(selectedKey()).toBe("post-5");
-		expect(rowKeys()).toEqual([...ROWS, "post-5"]);
+		expect(panes().post?.seq).toBe(5);
 	});
 
-	it("reopens a board closed with Escape on the quoted post, with the Unread divider before the same post", async () => {
+	it("reopens a board closed with Escape on the quoted post", async () => {
 		const { sheet, url } = await openPage();
 		mode.showSwarmBoard("swarm://test-swarm?tab=board");
 		pressKey(mode.shell, "escape");
@@ -395,108 +422,121 @@ describe("interactive custom page navigation", () => {
 		const reopened = boardLayer();
 		expect(reopened).not.toBe(sheet);
 		expect(composerFocused()).toBe(false);
-		expect(boardTab()).toBe("board");
-		expect(selectedKey()).toBe("post-2");
-		expect(rowKeys()).toEqual(ROWS);
+		expect(panes().tab).toBe("board");
+		expect(panes().post?.seq).toBe(2);
 
 		// The page stays usable: the next quote moves the selection on the reopened board.
 		expect((await fromPage(url, 4)).status).toBe(204);
 		expect(boardLayer()).toBe(reopened);
-		expect(selectedKey()).toBe("post-4");
-		expect(rowKeys()).toEqual(ROWS);
+		expect(panes().post?.seq).toBe(4);
 	});
 });
 
-describe("interactive swarm status row", () => {
-	// The window in which the observer sync coalesces runtime events (SUBAGENT_OBSERVER_UI_COALESCE_MS).
-	const COALESCE_MS = 100;
+describe("interactive swarm tray", () => {
+	const alice = { id: "test-swarm", name: "alice", agentId: "alice-agent" };
 
-	/** The status rows above the composer, plain text. */
-	function statusRows(): string[] {
-		const entry = mode.hud.widgets.above().find(candidate => candidate.key === "omp.swarm.status");
-		if (!entry) return [];
-		if (!Array.isArray(entry.content)) throw new Error("the status row should be plain lines");
-		return entry.content.map(line => Bun.stripANSI(String(line)).trim());
+	/** Register `name`'s agent as running and report what it is doing. */
+	function work(name: string, intent: string, durationMs = 65_000): void {
+		const id = `${name}-agent`;
+		AgentRegistry.global().register({ id, displayName: name, kind: "sub", session: null, status: "running" });
+		bus.emit(TASK_SUBAGENT_PROGRESS_CHANNEL, {
+			index: 0,
+			agent: "swarm-member",
+			task: "",
+			progress: {
+				index: 0,
+				id,
+				agent: "swarm-member",
+				agentSource: "bundled",
+				status: "running",
+				task: "",
+				currentTool: "read",
+				currentToolIntent: intent,
+				recentTools: [],
+				recentOutput: [],
+				toolCount: 1,
+				requests: 1,
+				tokens: 1,
+				cost: 0,
+				durationMs,
+			},
+		});
 	}
 
-	const row = (...parts: string[]): string[] => [parts.join(currentTheme().symbols.symbol("sep.dot"))];
-
-	/** Let startup's own observer sync run out on real time, then take over the clock. */
-	async function fakeClock(): Promise<void> {
-		await Bun.sleep(COALESCE_MS * 2);
-		vi.useFakeTimers();
+	/** The tray's rows on screen. */
+	function tray(): string[] {
+		const screen = term.screen();
+		const start = screen.findIndex(line => /^[> ] [●○] Swarm\(/.test(line));
+		return start < 0 ? [] : screen.slice(start);
 	}
 
-	it("paints one row with the title and the counts after a post and after a roster change, once per burst of events", async () => {
-		await fakeClock();
-		const widget = vi.spyOn(mode, "setHookWidget");
+	it("shows the swarm under the prompt with its members at work, apart from the subagents list", async () => {
+		addWorker(runtime.board("test-swarm"), "alice");
+		addWorker(runtime.board("test-swarm"), "bob");
+		work("alice", "Reading the lexer");
+		await runtime.post(alice, "@bob The lexer is ready.");
+		await until(() => tray().length === 2);
+		expect(tray()[0]).toMatch(/^ {2}● Swarm\(UI proof\) {2}alice: @b.* · 1 post · \S+S board · \S+X dismiss$/);
+		expect(tray()[1]).toMatch(/^ {2}● Agent\(worker: alice\) {2}Reading the lexer · 1m\d+s$/);
+		expect(term.screen().join("\n")).not.toContain("Subagents");
+		// Under the prompt: nothing of the composer follows the tray.
+		expect(term.screen().at(-1)).toBe(tray().at(-1));
+	});
+
+	it("walks from an empty prompt into the rows, and gives the keys back when anything else is typed", async () => {
 		const swarm = runtime.board("test-swarm");
-		addWorker(swarm, "alice");
-		addWorker(swarm, "bob");
-		expect(statusRows()).toEqual([]);
+		const names = ["a", "b", "c", "d", "e", "f"];
+		for (const name of names) {
+			addWorker(swarm, name);
+			work(name, `Task ${name}`);
+		}
+		await until(() => tray().some(line => line.includes("↓ 2 more")));
+		const opened = vi.spyOn(mode, "focusAgentSession").mockResolvedValue();
+		for (let step = 0; step < 6; step++) term.press("down");
+		await until(() => tray().some(line => line.startsWith("> ● Agent(worker: e)")));
+		expect(tray().at(-1)).toBe("  ↑ 1 more  ↓ 1 more");
+		term.press("enter");
+		await until(() => opened.mock.calls.length === 1);
+		expect(opened).toHaveBeenCalledWith("e-agent");
 
-		await runtime.post(actor, "First");
-		await runtime.post(actor, "Second");
-		vi.advanceTimersByTime(COALESCE_MS - 1);
-		expect(widget).not.toHaveBeenCalled();
-		vi.advanceTimersByTime(1);
-		expect(widget).toHaveBeenCalledTimes(1);
-		expect(widget.mock.calls[0]?.[0]).toBe("omp.swarm.status");
-		expect(statusRows()).toEqual(row("Swarm UI proof", "2 stopped", "2 unread"));
-
-		// A roster change: alice parks on the board and reads as waiting.
-		const park = new AbortController();
-		const parked = runtime.wait(
-			{ id: "test-swarm", name: "alice", agentId: "alice-agent" },
-			{ since: 2 },
-			park.signal,
-		);
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(widget).toHaveBeenCalledTimes(2);
-		expect(statusRows()).toEqual(row("Swarm UI proof", "1 waiting", "1 stopped", "2 unread"));
-		park.abort();
-		await parked;
+		term.press("down");
+		await until(() => tray()[0]?.startsWith(">") === true);
+		term.type("hi");
+		await until(() => mode.composer.text() === "hi" && tray()[0]?.startsWith(">") === false);
+		// With a draft in the prompt, Down stays the composer's.
+		term.press("down");
+		await term.settle();
+		expect(tray()[0]?.startsWith(">")).toBe(false);
+		mode.composer.setText("");
+		term.press("down");
+		term.press("enter");
+		await until(() => boardNode() !== undefined);
 	});
 
-	it("sets the widget again only when the row changes", async () => {
-		await fakeClock();
-		const widget = vi.spyOn(mode, "setHookWidget");
-		await runtime.post(actor, "First");
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(widget).toHaveBeenCalledTimes(1);
-		const painted = mode.hud.widgets.above().find(entry => entry.key === "omp.swarm.status");
-		expect(painted).toBeDefined();
-
-		// A runtime event that leaves the title, the counts and the unread number as they were.
-		runtime.notify({ type: "members", swarmId: "test-swarm" });
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(widget).toHaveBeenCalledTimes(1);
-		expect(mode.hud.widgets.above().find(entry => entry.key === "omp.swarm.status")).toBe(painted);
-
-		await runtime.post(actor, "Second");
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(widget).toHaveBeenCalledTimes(2);
-		expect(statusRows()).toEqual(row("Swarm UI proof", "2 unread"));
+	it("reads Done once every worker reported, stays away once dismissed, and comes back for new work", async () => {
+		addWorker(runtime.board("test-swarm"), "alice");
+		await runtime.post(alice, "[done] Lexer landed.");
+		await until(() => tray()[0]?.includes("Done") === true);
+		term.press("alt+x");
+		await until(() => tray().length === 0);
+		await runtime.post(actor, "Thanks.");
+		await Bun.sleep(150);
+		expect(tray()).toEqual([]);
+		work("alice", "Fixing the parser");
+		await until(() => tray().length === 2);
 	});
 
-	it("removes the row when swarm is disabled, keeps it away while disabled, and paints it again when enabled", async () => {
-		await fakeClock();
-		const widget = vi.spyOn(mode, "setHookWidget");
+	it("goes away while swarm is off and shows nothing for a coordinator alone", async () => {
 		await runtime.post(actor, "First");
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(statusRows()).toHaveLength(1);
-
+		await Bun.sleep(150);
+		expect(tray()).toEqual([]);
+		addWorker(runtime.board("test-swarm"), "alice");
+		await runtime.post(actor, "Second");
+		await until(() => tray().length === 1);
+		expect(tray()[0]).toMatch(/^ {2}○ Swarm\(UI proof\) {2}coordinator: Second/);
 		cfgSwarmEnabled.set(mode.settings, false);
-		await Promise.resolve();
-		expect(widget).toHaveBeenLastCalledWith("omp.swarm.status", undefined);
-		expect(statusRows()).toEqual([]);
-
-		await runtime.post(actor, "Second");
-		vi.advanceTimersByTime(COALESCE_MS);
-		expect(statusRows()).toEqual([]);
-
+		await until(() => tray().length === 0);
 		cfgSwarmEnabled.set(mode.settings, true);
-		await Promise.resolve();
-		expect(statusRows()).toEqual(row("Swarm UI proof", "2 unread"));
+		await until(() => tray().length === 1);
 	});
 });

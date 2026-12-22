@@ -1,538 +1,53 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * The swarm board sheet: Board, Members and Overview tabs over a read-only state projection.
- * Covers bounded terminal painting, keyboard, pointer and Tern navigation, #seq citations, live
- * updates, the evidence markers of the narrator Overview, text hygiene, unmounting and the custom
- * page entry.
+ * The swarm board as a Tern host shows it: Board, Members and Overview tabs over a read-only state
+ * projection. Covers keyboard and Tern navigation, #seq citations, live updates, the evidence markers of
+ * the narrator Overview, text hygiene, unmounting and the custom page entry. The terminal's board is
+ * covered in swarm-panes.test.tsx.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
-import {
-	type Accessor,
-	createRoot,
-	resolveChildren,
-	type Signal,
-	setNativeRenderingForTest,
-	signal,
-	type UiEvent,
-	type UiNode,
-} from "@oh-my-pi/pi-tui";
-import { bubbleEvent, pathTo } from "@oh-my-pi/pi-tui/dispatch";
-import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { widgetFor, type WidgetContext } from "@oh-my-pi/pi-tui/term/widgets";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
+import { setNativeRenderingForTest } from "@oh-my-pi/pi-tui";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { buildSwarmBoardRows } from "../../../../src/modes/view-model/overlays/swarm-board-projection";
+import type { SwarmBoardPost, SwarmBoardState } from "../../../../src/modes/view-model/overlays/swarm-board-types";
+import type { NarratorView } from "../../../../src/modes/view-model/overlays/swarm-view-model";
 import {
-	buildSwarmBoardRows,
-	type SwarmBoardRow,
-} from "../../../../src/modes/view-model/overlays/swarm-board-projection";
-import type {
-	SwarmBoardMember,
-	SwarmBoardPost,
-	SwarmBoardState,
-	SwarmBoardTab,
-} from "../../../../src/modes/view-model/overlays/swarm-board-types";
-import type {
-	NarratorAction,
-	NarratorView,
-	SwarmPlan,
-} from "../../../../src/modes/view-model/overlays/swarm-view-model";
-import {
-	SwarmBoard,
-	type SwarmBoardHandle,
-	type SwarmBoardProps,
-} from "../../../../src/ui/overlays/panels/swarm-board";
+	ALICE,
+	allNodes,
+	type Board,
+	boardState,
+	clickAct,
+	COORDINATOR,
+	DOWN,
+	ENTER,
+	env,
+	ESCAPE,
+	Harness,
+	LEFT,
+	member,
+	navigateAct,
+	overviewRows,
+	overviewState,
+	PLAN,
+	post,
+	propOf,
+	REEL_PATH,
+	RIGHT,
+	rowOf,
+	SHIFT_TAB,
+	TAB,
+	TABS,
+	UP,
+	VIEW,
+	withPost,
+} from "./swarm-board-harness";
 
-const ENTER = "\r";
-const TAB = "\t";
-const SHIFT_TAB = "\x1b[Z";
-const ESCAPE = "\x1b";
-const UP = "\x1b[A";
-const DOWN = "\x1b[B";
-const RIGHT = "\x1b[C";
-const LEFT = "\x1b[D";
-const TABS: readonly SwarmBoardTab[] = ["board", "members", "overview"];
-
-const THEME = loadThemeSync("dark");
-const env = staticEnvironment(THEME);
-
-const REEL_PATH = "/brain/conversation-1/shots/board.png";
-
-/** Every part of the narrator contract the Overview shows. */
-const VIEW: NarratorView = {
-	version: 1,
-	as_of_seq: 3,
-	updated_at: "2026-10-06T04:20:00Z",
-	headline: "Building the board; review pending.",
-	phase: { label: "Review", index: 2, total: 3 },
-	goal: { title: "Ship the board", line: "Board lands after review." },
-	running_summary: "The reviewer checks the overlay.",
-	attention: [
-		{
-			id: "att-scope",
-			kind: "decision",
-			severity: "high",
-			title: "Decide the scope",
-			why: "Blocks the release",
-			refs: [{ seq: 2 }, { member: "alice" }],
-			actions: [{ type: "open_conv", target: "coordinator", label: "Open coordinator" }],
-			short: { title: "Decide scope", line: "Blocks release" },
-		},
-		{ id: "att-fyi", kind: "fyi", severity: "low", title: "Docs reorganised", refs: [{ member: "bob" }] },
-	],
-	workstreams: [
-		{
-			id: "ws-board",
-			title: "Board overlay",
-			owners: ["alice"],
-			state: "active",
-			note: "Rows land",
-			refs: [{ seq: 3 }],
-			progress: { done: 1, total: 2 },
-		},
-	],
-	milestones: [{ id: "m-1", text: "Contract settled", refs: [{ seq: 1 }] }],
-	risks: [],
-	threads: [
-		{
-			id: "t-board",
-			title: "Board",
-			goal: "Show the swarm",
-			now: "Reviewing",
-			workstreams: ["ws-board"],
-			attention: ["att-scope"],
-		},
-	],
-	now: { alice: "Drafting the parser", coordinator: "Waiting on review" },
-	reel: { frames: [{ path: REEL_PATH, seq: 2, caption: "Board layout draft" }] },
-	feedback_ack: { through_seq: 3, text: "Switched to a board view." },
-};
-
-const PLAN: SwarmPlan = {
-	goal: { title: "Ship the board", line: "Audit, build, review." },
-	tasks: { alice: "Draft the parser", bob: "Review the overlay" },
-	threads: [{ id: "t-main", title: "Board work", goal: "Deliver the board.", tasks: ["alice", "bob"] }],
-};
-
-function post(seq: number, agent: string, text: string, channel?: string): SwarmBoardPost {
-	const time = `2026-10-06T04:${String(10 + (seq % 50)).padStart(2, "0")}:00Z`;
-	return channel === undefined ? { seq, agent, text, time } : { seq, agent, text, time, channel };
+/** Everything the board sends a Tern host, as one string. */
+function sent(board: Board): string {
+	return JSON.stringify(describeTree(board.root, env));
 }
 
-function member(name: string, overrides: Partial<SwarmBoardMember> = {}): SwarmBoardMember {
-	return {
-		name,
-		agentId: `${name}-agent`,
-		role: "worker",
-		state: "waiting",
-		model: "test/model",
-		unread: 0,
-		lastReadSeq: 0,
-		lastPostSeq: 0,
-		lastPostTime: null,
-		wakeMode: "mentions",
-		waitSince: null,
-		channels: [],
-		...overrides,
-	};
-}
-
-const COORDINATOR = member("coordinator", { role: "coordinator", state: "working", wakeMode: null, lastReadSeq: 3 });
-const ALICE = member("alice", { state: "working", lastPostSeq: 2, lastPostTime: "2026-10-06T04:12:00Z" });
-const BOB = member("bob", { unread: 2, waitSince: 2, lastPostSeq: 3, lastPostTime: "2026-10-06T04:13:00Z" });
-
-/** Three posts, all read by the coordinator, so the board opens on its newest post. */
-function boardState(overrides: Partial<SwarmBoardState> = {}): SwarmBoardState {
-	return {
-		id: "swarm-1",
-		title: "Native swarm",
-		head: 3,
-		members: [COORDINATOR, ALICE, BOB],
-		posts: [
-			post(1, "coordinator", "Kickoff: build the board."),
-			post(2, "alice", "Parser draft is ready."),
-			post(3, "bob", "Review pending on the overlay."),
-		],
-		...overrides,
-	};
-}
-
-function overviewState(overrides: Partial<SwarmBoardState> = {}): SwarmBoardState {
-	return boardState({ view: VIEW, ...overrides });
-}
-
-function withPost(state: SwarmBoardState, added: SwarmBoardPost): SwarmBoardState {
-	return { ...state, head: added.seq, posts: [...state.posts, added] };
-}
-
-function manyPosts(count: number): SwarmBoardPost[] {
-	const agents = ["coordinator", "alice", "bob"];
-	return Array.from({ length: count }, (_, index) =>
-		post(index + 1, agents[index % agents.length]!, `Progress note ${index + 1}: ${"word ".repeat(40)}`),
-	);
-}
-
-function plain(line: string): string {
-	return Bun.stripANSI(line);
-}
-
-function visible(lines: readonly string[]): string {
-	return lines.map(plain).join("\n");
-}
-
-function findNode(root: UiNode, test: (node: UiNode) => boolean): UiNode | undefined {
-	if (test(root)) return root;
-	for (const child of root.children()) {
-		const hit = findNode(child, test);
-		if (hit) return hit;
-	}
-	return undefined;
-}
-
-function allNodes(root: UiNode): UiNode[] {
-	return [root, ...root.children().flatMap(allNodes)];
-}
-
-function propOf(node: UiNode, name: string): unknown {
-	return Reflect.get(node.props(), name);
-}
-
-function clickAct(node: UiNode): string | undefined {
-	const actions = propOf(node, "actions");
-	const click: unknown = typeof actions === "object" && actions !== null ? Reflect.get(actions, "click") : undefined;
-	return typeof click === "string" ? click : undefined;
-}
-
-function navigateAct(rowKey: string, action: Pick<NarratorAction, "type" | "target">): string {
-	return `navigate:${encodeURIComponent(rowKey)}:${encodeURIComponent(`${action.type}:${action.target}`)}`;
-}
-
-function rowOf(rows: readonly SwarmBoardRow[], key: string): SwarmBoardRow {
-	const found = rows.find(candidate => candidate.key === key);
-	if (found === undefined) throw new Error(`missing row ${key} among ${rows.map(item => item.key).join(", ")}`);
-	return found;
-}
-
-function overviewRows(state: SwarmBoardState): SwarmBoardRow[] {
-	return buildSwarmBoardRows(state, "overview", 0);
-}
-
-/** One mounted sheet, driven the way its host drives it. */
-class Board {
-	readonly handle: SwarmBoardHandle;
-	readonly #nodes: Accessor<readonly UiNode[]>;
-	readonly #dispose: () => void;
-	#disposed = false;
-
-	constructor(props: SwarmBoardProps) {
-		let handle: SwarmBoardHandle | undefined;
-		let disposeRoot: () => void = () => {};
-		this.#nodes = createRoot(dispose => {
-			disposeRoot = dispose;
-			return resolveChildren(SwarmBoard({ ...props, ref: instance => (handle = instance) }));
-		});
-		this.#dispose = disposeRoot;
-		if (!handle) throw new Error("the sheet gave no handle");
-		this.handle = handle;
-	}
-
-	get root(): UiNode {
-		const [root] = this.#nodes();
-		if (!root) throw new Error("the sheet built nothing");
-		return root;
-	}
-
-	get tab(): SwarmBoardTab {
-		return this.handle.tab();
-	}
-
-	/** The selected row key, as the feed tells Tern. */
-	get selectedKey(): string | undefined {
-		const selected = propOf(this.node("feed"), "selected");
-		return typeof selected === "string" ? selected : undefined;
-	}
-
-	node(key: string): UiNode {
-		const found = findNode(this.root, candidate => candidate.key() === key);
-		if (!found) throw new Error(`missing node ${key}`);
-		return found;
-	}
-
-	/** Keys of the feed's rows. */
-	feedKeys(): string[] {
-		return this.node("feed")
-			.children()
-			.map(item => item.key() ?? "");
-	}
-
-	/** The navigation action strings of one row's buttons, in order. */
-	actsOf(rowKey: string): string[] {
-		const item = findNode(this.node("feed"), candidate => candidate.kind === "item" && candidate.key() === rowKey);
-		if (!item) return [];
-		return allNodes(item).flatMap(candidate => {
-			const act = clickAct(candidate);
-			return act?.startsWith("navigate:") ? [act] : [];
-		});
-	}
-
-	press(raw: string): boolean {
-		const key = decodeKey(raw, { kitty: false, backspaceIsCtrl: false });
-		if (!key) throw new Error(`undecodable key ${JSON.stringify(raw)}`);
-		return this.handle.onKey(key);
-	}
-
-	/** A UI event from Tern, delivered to the node keyed `key` (the root for ""). */
-	emit(key: string, event: UiEvent): void {
-		const target = key === "" ? this.root : this.node(key);
-		bubbleEvent(pathTo([this.root], target), event);
-	}
-
-	select(item: string): void {
-		this.emit("feed", { type: "select", key: "feed", item });
-	}
-
-	action(act: string): void {
-		this.emit("", { type: "action", key: "", act, mods: [] });
-	}
-
-	paint(width: number, height?: number): string[] {
-		return [...paintNode(env, this.root, width, height).rows];
-	}
-
-	/** A terminal pointer event at a cell of the sheet painted at `width`. */
-	pointer(row: number, col: number, button: "left" | "wheel-down" | "wheel-up", width = 80): boolean {
-		const hits = paintNode(env, this.root, width).hits ?? [];
-		for (let index = hits.length - 1; index >= 0; index--) {
-			const hit = hits[index]!;
-			if (row < hit.row || col < hit.col || row >= hit.row + hit.height || col >= hit.col + hit.width) continue;
-			const widget = widgetFor(hit.node);
-			const cx: WidgetContext = {
-				emit: event => void bubbleEvent(pathTo([this.root], hit.node), event),
-				state: <T,>(_name: string, init: () => T): Signal<T> => signal(init()),
-				keypath: "",
-				focus: () => {},
-				pageRows: 20,
-			};
-			const mouse = { row, col, button, action: "press", mods: [] } as const;
-			if (widget?.mouse?.(hit.node, mouse, { row: row - hit.row, col: col - hit.col }, cx, hit)) return true;
-		}
-		return false;
-	}
-
-	/** Row of the painted line containing `text`. */
-	lineOf(text: string, width = 80): number {
-		return this.paint(width).findIndex(line => plain(line).includes(text));
-	}
-
-	dispose(): void {
-		if (this.#disposed) return;
-		this.#disposed = true;
-		this.#dispose();
-	}
-}
-
-/** Stand-in for the controller: owns the state, the listeners and every callback the sheet calls. */
-class Harness {
-	state: SwarmBoardState;
-	readonly rows: Signal<number> = signal(24);
-	readonly listeners = new Set<() => void>();
-	readonly navigations: NarratorAction[] = [];
-	unsubscribed = 0;
-	closes = 0;
-	refreshes = 0;
-	reads = 0;
-
-	constructor(state: SwarmBoardState = boardState()) {
-		this.state = state;
-	}
-
-	props(overrides: Partial<SwarmBoardProps> = {}): SwarmBoardProps {
-		return {
-			rows: this.rows,
-			getState: () => {
-				this.reads++;
-				return this.state;
-			},
-			subscribe: listener => {
-				this.listeners.add(listener);
-				return () => {
-					this.listeners.delete(listener);
-					this.unsubscribed++;
-				};
-			},
-			onClose: () => {
-				this.closes++;
-			},
-			onNavigate: action => {
-				this.navigations.push(action);
-			},
-			refresh: () => {
-				this.refreshes++;
-			},
-			...overrides,
-		};
-	}
-
-	open(overrides: Partial<SwarmBoardProps> = {}): Board {
-		const board = new Board(this.props(overrides));
-		opened.push(board);
-		return board;
-	}
-
-	/** The source changed: store the new state and notify every subscriber. */
-	publish(next: SwarmBoardState): void {
-		this.state = next;
-		for (const listener of this.listeners) listener();
-	}
-}
-
-const opened: Board[] = [];
-
-beforeEach(() => {
-	setNativeRenderingForTest(false);
-});
-
-afterEach(() => {
-	for (const board of opened.splice(0)) board.dispose();
-	setNativeRenderingForTest(false);
-});
-
-describe("viewports", () => {
-	const VIEWPORTS: readonly (readonly [columns: number, rows: number])[] = [
-		[80, 24],
-		[80, 6],
-		[40, 12],
-		[8, 6],
-		[7, 24],
-		[7, 5],
-		[3, 1],
-		[0, 0],
-		[0, 10],
-		[120, 50],
-	];
-
-	for (const tab of TABS) {
-		for (const [columns, rows] of VIEWPORTS) {
-			it(`${tab} stays inside ${columns}x${rows}`, () => {
-				const harness = new Harness(overviewState({ posts: manyPosts(12), head: 12 }));
-				harness.rows.set(rows);
-				const lines = harness.open({ initialTab: tab }).paint(columns);
-
-				expect(lines.length).toBeLessThanOrEqual(rows);
-				for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(columns);
-				if (columns >= 8 && rows >= 6) expect(lines.length).toBe(rows);
-			});
-		}
-	}
-
-	it("fills 80x24 with the title, the tabs, the selected post and the footer", () => {
-		const lines = new Harness().open().paint(80);
-		const text = visible(lines);
-
-		expect(lines).toHaveLength(24);
-		expect(plain(lines[0]!)).toContain("Swarm · Native swarm · #3");
-		expect(plain(lines[1]!)).toContain("Board");
-		expect(plain(lines[1]!)).toContain("Members");
-		expect(plain(lines[1]!)).toContain("Overview");
-		expect(text).toContain("Review pending on the overlay.");
-		expect(plain(lines[22]!)).toContain("j/k Move · Tab View · Enter Open · r Refresh · Esc Close");
-		expect(plain(lines[23]!).startsWith(THEME.symbols.box.bottomLeft)).toBe(true);
-	});
-
-	it("shows the compact summary in a tiny viewport", () => {
-		const harness = new Harness();
-		harness.rows.set(5);
-		const text = visible(harness.open().paint(20));
-
-		expect(text).toContain("Swarm · #3");
-		expect(text).toContain("Board");
-		expect(text.split("\n")).toHaveLength(5);
-	});
-
-	it("keeps 200 long posts inside 80x24 and scrolls the selection into view", () => {
-		const board = new Harness(boardState({ head: 200, posts: manyPosts(200) })).open();
-
-		board.press("G");
-		const last = board.paint(80);
-		expect(last).toHaveLength(24);
-		expect(visible(last)).toMatch(/#200\s+alice/);
-
-		board.press("g");
-		const first = board.paint(80);
-		expect(first).toHaveLength(24);
-		expect(visible(first)).toMatch(/#1\s+coordinator/);
-		expect(visible(first)).not.toMatch(/#200\s+alice/);
-	});
-
-	it("scrolls the body with Page Down and the wheel without moving the selection", () => {
-		const board = new Harness(boardState({ head: 40, posts: manyPosts(40) })).open();
-		board.press("g");
-		expect(visible(board.paint(80))).toMatch(/#1\s+coordinator/);
-
-		board.press("\x1b[6~");
-		expect(board.selectedKey).toBe("post-1");
-		expect(visible(board.paint(80))).not.toMatch(/#1\s+coordinator/);
-
-		board.press("\x1b[5~");
-		expect(visible(board.paint(80))).toMatch(/#1\s+coordinator/);
-		expect(board.pointer(5, 10, "wheel-down")).toBe(true);
-		expect(visible(board.paint(80))).not.toMatch(/#1\s+coordinator/);
-		expect(board.selectedKey).toBe("post-1");
-	});
-
-	it("bounds unbroken and double-width text", () => {
-		const hostile = boardState({
-			posts: [
-				post(1, "coordinator", "x".repeat(400)),
-				post(2, "alice", "界".repeat(100)),
-				post(3, "bob", "ünï".repeat(60)),
-			],
-		});
-		for (const columns of [80, 20, 8]) {
-			const board = new Harness(hostile).open();
-			for (const key of ["", "k", "k"]) {
-				if (key) board.press(key);
-				const lines = board.paint(columns);
-				expect(lines.length).toBeLessThanOrEqual(24);
-				for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(columns);
-			}
-		}
-	});
-
-	it("follows the terminal's row count between paints", () => {
-		const harness = new Harness();
-		const board = harness.open();
-
-		expect(board.paint(80)).toHaveLength(24);
-		harness.rows.set(10);
-		expect(board.paint(80)).toHaveLength(10);
-		harness.rows.set(5);
-		expect(board.paint(80).length).toBeLessThanOrEqual(5);
-		harness.rows.set(40);
-		expect(board.paint(80)).toHaveLength(40);
-	});
-
-	it("renders an empty roster and an empty board", () => {
-		const harness = new Harness(boardState({ members: [], posts: [], head: 0 }));
-		const board = harness.open();
-
-		expect(visible(board.paint(80))).toContain("Board is empty");
-		board.press(TAB);
-		expect(board.selectedKey).toBeUndefined();
-		expect(board.paint(80)).toHaveLength(24);
-		board.press("j");
-		board.press(ENTER);
-		expect(harness.navigations).toEqual([]);
-	});
-
-	it("shows a source error above the board", () => {
-		const text = visible(new Harness(boardState({ error: "Board directory unreadable" })).open().paint(80));
-
-		expect(text).toContain("Board unavailable");
-		expect(text).toContain("Board directory unreadable");
-	});
-});
+beforeEach(() => setNativeRenderingForTest(true));
 
 describe("keyboard", () => {
 	it("moves the selection with j and k and clamps at both ends", () => {
@@ -627,39 +142,20 @@ describe("keyboard", () => {
 		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "Conversation" }]);
 	});
 
-	it("cycles through a row's actions with the arrows and shows the chosen one", () => {
+	it("cycles through a row's actions with the arrows and wraps around", () => {
 		const harness = new Harness(overviewState());
 		const board = harness.open({ initialTab: "overview" });
 		board.select("attention-att-scope");
-		expect(visible(board.paint(80))).toContain("[Open coordinator]");
-		expect(visible(board.paint(80))).toContain("←/→ Action");
-
-		board.press(RIGHT);
-		expect(visible(board.paint(80))).toContain("[#2]");
-		board.press(RIGHT);
-		expect(visible(board.paint(80))).toContain("[alice]");
-		board.press(RIGHT);
-		expect(visible(board.paint(80))).toContain("[Open coordinator]");
 		board.press(LEFT);
-		expect(visible(board.paint(80))).toContain("[alice]");
-
 		board.press(ENTER);
 		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "alice" }]);
-	});
-
-	it("lists every row's actions on Overview and only the selected row's elsewhere", () => {
-		// Tall enough that every Overview row, the reel frame last, is on screen.
-		const tall = new Harness(overviewState());
-		tall.rows.set(80);
-		const overview = visible(tall.open({ initialTab: "overview" }).paint(80));
-		expect(overview).toContain("Open frame");
-		expect(overview).toContain("Open coordinator");
-
-		const board = new Harness().open();
-		board.press("g");
-		const text = visible(board.paint(80));
-		expect(text).toContain("[coordinator]");
-		expect(text).not.toMatch(/^\W*bob\W*$/m);
+		board.press(RIGHT);
+		board.press(ENTER);
+		expect(harness.navigations.at(-1)).toEqual({
+			type: "open_conv",
+			target: "coordinator",
+			label: "Open coordinator",
+		});
 	});
 
 	it("starts on the Unread divider and honors an explicit since", () => {
@@ -667,7 +163,7 @@ describe("keyboard", () => {
 			boardState({ members: [member("coordinator", { role: "coordinator", lastReadSeq: 1 })] }),
 		).open();
 		expect(unread.selectedKey).toBe("unread");
-		expect(visible(unread.paint(80))).toContain("Unread");
+		expect(sent(unread)).toContain("Unread");
 
 		const since = new Harness().open({ since: 2 });
 		expect(since.selectedKey).toBe("unread");
@@ -681,7 +177,7 @@ describe("keyboard", () => {
 		board.handle.showSince("board", 1);
 		expect(board.tab).toBe("board");
 		expect(board.selectedKey).toBe("post-2");
-		expect(visible(board.paint(80))).toContain("Unread");
+		expect(sent(board)).toContain("Unread");
 	});
 
 	it("showTab opens a tab at a post", () => {
@@ -690,24 +186,6 @@ describe("keyboard", () => {
 		board.handle.showTab("board", 1);
 		expect(board.tab).toBe("board");
 		expect(board.selectedKey).toBe("post-1");
-	});
-});
-
-describe("terminal pointer", () => {
-	it("selects a clicked row, opens it on a second click and switches tabs from the strip", () => {
-		const harness = new Harness();
-		const board = harness.open();
-		const row = board.lineOf("#1  coordinator");
-
-		expect(board.pointer(row, 6, "left")).toBe(true);
-		expect(board.selectedKey).toBe("post-1");
-		expect(harness.navigations).toEqual([]);
-		expect(board.pointer(board.lineOf("#1  coordinator"), 6, "left")).toBe(true);
-		expect(harness.navigations).toEqual([{ type: "open_conv", target: "coordinator", label: "coordinator" }]);
-
-		const tabs = plain(board.paint(80)[1]!);
-		board.pointer(1, tabs.indexOf("Overview") + 1, "left");
-		expect(board.tab).toBe("overview");
 	});
 });
 
@@ -722,7 +200,7 @@ describe("overview citations", () => {
 		expect(board.tab).toBe("board");
 		expect(board.selectedKey).toBe("post-2");
 		expect(harness.navigations).toEqual([]);
-		expect(visible(board.paint(80))).toContain("Parser draft is ready.");
+		expect(sent(board)).toContain("Parser draft is ready.");
 	});
 
 	it("jumps from the as-of citation to the newest post it covers", () => {
@@ -790,7 +268,7 @@ describe("live updates", () => {
 
 		harness.publish(withPost(harness.state, post(4, "alice", "Fresh evidence from alice.")));
 		expect(board.selectedKey).toBe("post-2");
-		const text = visible(board.paint(80));
+		const text = sent(board);
 		expect(text).toContain("Fresh evidence from alice.");
 		expect(text).toContain("Unread");
 	});
@@ -804,7 +282,7 @@ describe("live updates", () => {
 		expect(board.selectedKey).toBe("post-4");
 		harness.publish(withPost(harness.state, post(5, "alice", "Merged.")));
 		expect(board.selectedKey).toBe("post-5");
-		expect(visible(board.paint(80))).toContain("Merged.");
+		expect(sent(board)).toContain("Merged.");
 	});
 
 	it("keeps the Unread divider selected while posts arrive", () => {
@@ -825,25 +303,23 @@ describe("live updates", () => {
 		const overview = harness.open({ initialTab: "overview" });
 
 		harness.publish({ ...harness.state, members: [COORDINATOR, ALICE, member("carol", { state: "working" })] });
-		expect(visible(members.paint(80))).toContain("carol · working");
+		expect(sent(members)).toContain("carol · working");
 		harness.publish({
 			...harness.state,
 			view: { ...VIEW, headline: "Rebuilt.", goal: { title: "Ship it", line: "Now." } },
 		});
-		expect(visible(overview.paint(80))).toContain("Ship it");
+		expect(sent(overview)).toContain("Ship it");
 	});
 });
 
 describe("overview evidence", () => {
 	it.each([true, false])("keeps the headline and running summary visible with goal=%s", includeGoal => {
-		setNativeRenderingForTest(false);
 		const view = { ...VIEW, goal: includeGoal ? VIEW.goal : undefined };
 		const board = new Harness(overviewState({ view })).open({ initialTab: "overview" });
-		const text = visible(board.paint(80));
+		const text = sent(board);
 		expect(text.split(VIEW.headline)).toHaveLength(2);
 		expect(text).toContain(VIEW.running_summary ?? "");
 		if (includeGoal) expect(text).toContain("Board lands after review.");
-		expect(JSON.stringify(describeTree(board.root, env))).toContain(VIEW.headline);
 	});
 
 	it("shows the rejected update next to the last good view", () => {
@@ -859,7 +335,7 @@ describe("overview evidence", () => {
 		expect(rows.slice(0, 3).map(item => item.key)).toEqual(["view-error", "plan-error", "goal"]);
 		expect(rowOf(rows, "view-error")).toMatchObject({ title: "Overview update rejected", tone: "warning" });
 		expect(rowOf(rows, "plan-error")).toMatchObject({ title: "Plan update rejected", tone: "warning" });
-		const text = visible(board.paint(80));
+		const text = sent(board);
 		expect(text).toContain("Overview update rejected");
 		expect(text).toContain("headline must be non-blank");
 		expect(text).toContain("Plan update rejected");
@@ -919,7 +395,7 @@ describe("overview evidence", () => {
 
 		expect(rowOf(rows, "as-of")).toMatchObject({ title: "As of #3 · Stale · board #5", tone: "warning" });
 		expect(rowOf(rows, "attention-att-scope").meta).toBe("Awaiting coordinator · high");
-		expect(visible(new Harness(state).open({ initialTab: "overview" }).paint(80))).toContain("Stale · board #5");
+		expect(sent(new Harness(state).open({ initialTab: "overview" }))).toContain("Stale · board #5");
 	});
 
 	it("marks a view from the future as unverified, with every citation", () => {
@@ -934,7 +410,7 @@ describe("overview evidence", () => {
 		expect(rowOf(rows, "attention-att-scope").meta).toBe("Awaiting coordinator · high · Unverified");
 		expect(rowOf(rows, "stream-ws-board").meta).toBe("active · alice · 1/2 · Unverified");
 		expect(rowOf(rows, "milestone-m-1").meta).toBe("Milestone · Unverified");
-		expect(visible(new Harness(state).open({ initialTab: "overview" }).paint(80))).toContain("Unverified");
+		expect(sent(new Harness(state).open({ initialTab: "overview" }))).toContain("Unverified");
 	});
 
 	describe("citations that cannot be verified", () => {
@@ -983,7 +459,7 @@ describe("overview evidence", () => {
 		expect(rowOf(rows, "attention-att-fyi")).toMatchObject({ title: "Docs reorganised", meta: "fyi · low" });
 		const board = harness.open({ initialTab: "overview" });
 		board.select("attention-att-fyi");
-		expect(visible(board.paint(80))).toContain("Docs reorganised");
+		expect(sent(board)).toContain("Docs reorganised");
 		expect(board.feedKeys()).toContain("attention-att-fyi");
 	});
 
@@ -1032,15 +508,13 @@ describe("members", () => {
 
 		const harness = new Harness(state);
 		harness.rows.set(60);
-		const text = visible(harness.open({ initialTab: "members" }).paint(80));
+		const text = sent(harness.open({ initialTab: "members" }));
 		expect(text).toContain("bob · waiting");
 		expect(text).toContain("Error: quota exhausted");
 	});
 });
 
 describe("Tern", () => {
-	beforeEach(() => setNativeRenderingForTest(true));
-
 	it("sends one card with tabs, a keyed feed and the footer actions", () => {
 		const board = new Harness().open();
 		const sheet = board.node("sheet");
@@ -1208,7 +682,6 @@ describe("text hygiene", () => {
 	const OSC_LINK = "\x1b]8;;http://evil.example\x07link\x1b]8;;\x07";
 	const HOSTILE_TEXT = `hello ${OSC_LINK} \x1b[2Jclear\x00\x08 end`;
 	const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f]/;
-	const INJECTED = /\x1b\]|\x1b\[2J|[\x00\x07\x08\x7f]/;
 
 	function hostileState(): SwarmBoardState {
 		const view: NarratorView = {
@@ -1258,38 +731,7 @@ describe("text hygiene", () => {
 		expect(post1?.meta).toBe("chan · 2026-10-06T04:11:00Z");
 	});
 
-	it("paints only clean text in every tab and size", () => {
-		for (const tab of TABS) {
-			for (const [columns, rows] of [
-				[80, 24],
-				[80, 60],
-				[20, 8],
-				[7, 24],
-			] as const) {
-				const harness = new Harness(hostileState());
-				harness.rows.set(rows);
-				for (const line of harness.open({ initialTab: tab }).paint(columns))
-					expect(INJECTED.test(line)).toBe(false);
-			}
-		}
-	});
-
-	it("paints the cleaned words", () => {
-		const harness = new Harness(hostileState());
-		harness.rows.set(60);
-		const text = visible(harness.open().paint(80));
-
-		expect(text).toContain("hello link clear end");
-		expect(text).toContain("Swarm title");
-		const overview = visible(harness.open({ initialTab: "overview" }).paint(80));
-		expect(overview).toContain("Overview update rejected");
-		expect(overview).toContain("bad view");
-		expect(overview).toContain("Decide scope");
-		expect(overview).toContain("Open coordinator");
-	});
-
 	it("sends Tern only clean strings", () => {
-		setNativeRenderingForTest(true);
 		for (const tab of TABS) {
 			const board = new Harness(hostileState()).open({ initialTab: tab });
 			expect(JSON.stringify(describeTree(board.root, env))).not.toMatch(/\\u001b|\\u0007|\\u0000|\\u0008|\\u007f/i);
@@ -1337,15 +779,14 @@ describe("custom narrator page entry", () => {
 		expect(requested).toHaveBeenCalledTimes(0);
 		expect(hasButton()).toBe(false);
 		board.handle.showTab("overview");
-		expect(visible(board.paint(80))).toContain("o Page");
+		expect(hasButton()).toBe(true);
 		board.press("o");
 		board.action("custom-page");
 		expect(requested).toHaveBeenCalledTimes(2);
 		expect(hasButton()).toBe(true);
 
 		harness.publish(overviewState({ customPageError: "view.html is empty" }));
-		expect(visible(board.paint(80))).toContain("Custom page update rejected");
-		expect(visible(board.paint(80))).not.toContain("o Page");
+		expect(sent(board)).toContain("Custom page update rejected");
 		board.press("o");
 		board.action("custom-page");
 		expect(requested).toHaveBeenCalledTimes(2);
@@ -1355,7 +796,7 @@ describe("custom narrator page entry", () => {
 	it("offers no page without a host to open it", () => {
 		const board = new Harness(overviewState({ customPageRevision: "page-v1" })).open({ initialTab: "overview" });
 
-		expect(visible(board.paint(80))).not.toContain("o Page");
+		expect(allNodes(board.root).some(item => clickAct(item) === "custom-page")).toBe(false);
 		expect(board.press("o")).toBe(true);
 	});
 });

@@ -8,6 +8,7 @@ import { AgentRegistry } from "../../src/registry/agent-registry";
 import { SessionManager } from "../../src/session/session-manager";
 import { controlSchema, type PrepareSwarmMember, type SwarmCaller } from "../../src/swarm/api";
 import { getSwarmMemberContext, type SwarmLaunchPlan, type SwarmMemberOutcome } from "../../src/swarm/context";
+import { BoardStore } from "../../src/swarm/board-store";
 import { SwarmRuntime } from "../../src/swarm/runtime";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -105,6 +106,9 @@ describe("swarm control", () => {
 		]);
 		expect(board.member("coordinator").lastReadSeq).toBe(0);
 		const post = f.runtime.append(f.actor.id, "coordinator", "@parse continue");
+		// The board file tells the assignments apart from what is said later.
+		const reopened = BoardStore.open(board.dir, { readOnly: true });
+		expect(reopened.posts().map(entry => entry.kind)).toEqual(["brief", "brief", undefined]);
 		expect(board.addresses(post, "parse-1")).toBe(true);
 		expect(board.addresses(post, "parse-2")).toBe(true);
 		await f.runtime.read({ ...f.actor, name: "parse-1", agentId: board.member("parse-1").agentId });

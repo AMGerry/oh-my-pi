@@ -1207,7 +1207,7 @@ export class InputController {
 			// steer-flush submit if needed.
 			if (this.ctx.composer.text().trim()) {
 				this.ctx.composer.setText("");
-			} else {
+			} else if (!this.ctx.returnToSwarmBoard()) {
 				void this.ctx.unfocusSession();
 			}
 			return; // double-escape backtrack (/tree, /branch) stays main-only

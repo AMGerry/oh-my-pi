@@ -223,7 +223,7 @@ export class BoardStore {
 	}
 
 	/** Append and fsync the post before exposing it to subscribers; the fsynced line is the commit. */
-	append(agent: string, text: string, channel?: string): BoardPost {
+	append(agent: string, text: string, channel?: string, kind?: BoardPost["kind"]): BoardPost {
 		this.#assertWritable();
 		if (this.#failedAppend) {
 			throw new Error(`Board ${this.dir} is locked for appends after an unconfirmed write; reopen it to continue`, {
@@ -250,6 +250,7 @@ export class BoardStore {
 			time: new Date().toISOString(),
 			...(destination === "main" ? {} : { channel: destination }),
 			...addressed,
+			...(kind ? { kind } : {}),
 		});
 		const fd = fs.openSync(path.join(this.dir, "board.jsonl"), "a", 0o600);
 		try {

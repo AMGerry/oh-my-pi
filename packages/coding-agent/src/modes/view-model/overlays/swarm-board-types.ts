@@ -8,6 +8,12 @@ export interface SwarmBoardPost {
 	readonly text: string;
 	readonly time: string;
 	readonly channel?: string;
+	/** Lowercase names the post addresses; channels keep their `#`. */
+	readonly mentions?: readonly string[];
+	/** The post addresses every member. */
+	readonly all?: boolean;
+	/** `brief`: the assignment a member was added with. */
+	readonly kind?: "brief";
 }
 
 export interface SwarmBoardMember {

@@ -307,8 +307,12 @@ export const KEYBINDINGS = {
 		description: "Open the agent hub",
 	},
 	"app.swarm.board": {
-		defaultKeys: "alt+b",
+		defaultKeys: "alt+s",
 		description: "Open the swarm board",
+	},
+	"app.swarm.dismiss": {
+		defaultKeys: "alt+x",
+		description: "Hide the swarm under the prompt",
 	},
 	"app.session.observe": {
 		defaultKeys: "ctrl+s",

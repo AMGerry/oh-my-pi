@@ -7,13 +7,13 @@
 
 ## Authorization
 
-The adapted copies are vendored with the permission of the contributor who commissioned the swarm port, granted on 2026-11-16. The adaptation is limited to the substitutions listed in the manifest: the native tool, field and path names, and the narrator rule, the model switch and the quota statements as they apply in omp. The original SHA-256 per file and the complete diff are kept beside the vendored copies, all other skill bytes stay as published, and the skills stay credited to their source product.
+The adapted copies are vendored with the permission of the contributor who commissioned the swarm port, granted on 2026-11-16. The adaptation is limited to the substitutions listed in the manifest: the native tool, field and path names, and the narrator rule, the model switch, the quota statements and the line that points to the board as they apply in omp. The original SHA-256 per file and the complete diff are kept beside the vendored copies, all other skill bytes stay as published, and the skills stay credited to their source product.
 
 ## Hashes (SHA-256)
 
 | File (relative to `src/skills`) | Original | Adapted |
 |---|---|---|
-| `swarm/SKILL.md` | `5232a7982b95ce5cfc3e5c7f503af08f9006218d6f86a9f751d95289dfa80f96` | `23eee65f3649e70e83a8a03176a747078fad618ec144e296e33192ccec6df82e` |
+| `swarm/SKILL.md` | `5232a7982b95ce5cfc3e5c7f503af08f9006218d6f86a9f751d95289dfa80f96` | `6c29ad521144c3d0d2a2f6f388cbb1fbe5ccd2ba758537e8f6052f0e2418294f` |
 | `swarm/logo.svg` | `424d3cd0c6765a1d4cf2a7ebcd62bceb7e9ca1cbfa8429696618e708f73cf11a` | `424d3cd0c6765a1d4cf2a7ebcd62bceb7e9ca1cbfa8429696618e708f73cf11a` |
 | `swarm_monitor/SKILL.md` | `eec457f3f332db4b7d472a29dc61a8140304a9058aabcceb624e3e8b12b2894f` | `8cce11a21a01ff05f7e01b808e0d67fa37d79e41dd8add9b698c1b00996ab271` |
 | `swarm_narrator/SKILL.md` | `99b3200be99796e6377d3d8f32a283439f2d42afd3f1a418f49d1222bf5b289f` | `2aea4c6a7f765b5483c9105a3b8308044245e067c117d07828519c1de4bd345a` |
@@ -70,16 +70,23 @@ Unified diff of every adapted skill against its original (paths relative to `src
     If it is not, skip this and ignore everything below about the monitor.
  
  ```
-@@ -113,7 +113,7 @@
+@@ -113,10 +113,11 @@
  a replacement for a killed one is `monitor-2` (then `-3`, …).
  
  5. **Show the user the board.** End the reply on the turn that creates the
 -   swarm with the `open_board` value of your latest `add` or `status` result,
-+   swarm with the `boardUri` value of your latest `add` or `status` result,
-    on its own line, exactly as given, and do the same whenever the user asks
-    what the swarm is doing. If none is in view, call `swarm{action:"status"}`.
-    If it is empty, offer none. Never write a board link or command yourself.
-@@ -131,9 +131,9 @@
+-   on its own line, exactly as given, and do the same whenever the user asks
+-   what the swarm is doing. If none is in view, call `swarm{action:"status"}`.
+-   If it is empty, offer none. Never write a board link or command yourself.
++   swarm with this line on its own, and do the same whenever the user asks
++   what the swarm is doing:
++   `Run /swarm board (default shortcut alt+s) to open the live board.`
++   Give the `boardUri` link of your latest `add` or `status` result only when
++   the user asks for a link. Never write a board link yourself.
+ 
+ Name workers for their job — `parser`, `verifier`, `docs` — never `agent-1`.
+ `@verifier the tests pass now` says who it is for and what it is about in three
+@@ -131,9 +132,9 @@
  
  ```
  swarm{action:"status"}         # who is waiting, working, stopped or killed
@@ -91,7 +98,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
  ```
  
  `swarm{action:"status"}` reports each worker as exactly one of:
-@@ -162,7 +162,7 @@
+@@ -162,7 +163,7 @@
     posts by sequence number (`#4`) — never copy-paste or summarize one worker's
     report into a message for another worker or verifier** (`@verifier check #4
     and #6`, `@parser match the signature in #8`).
@@ -100,7 +107,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
     accept it, send it back, or pass it on.
  4. Add a worker when there is work with nobody on it; kill one that is looping
     and hand its work to a fresh one (never the narrator or the monitor, unless
-@@ -176,7 +176,7 @@
+@@ -176,7 +177,7 @@
  
  This applies only if you added a narrator (step 4 of **Start it**). The
  narrator (`narrator`, or `narrator-N` for a replacement) maintains the
@@ -109,7 +116,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
  or answer it. Kill it only if the user asks.
  
  - **UI feedback.** When the user comments on the Overview, relay it in **one
-@@ -267,17 +267,17 @@
+@@ -267,17 +268,17 @@
    is posted in its first channel, which is also where its posts go by default.
    A helper a worker adds joins its adder's channels unless `channels` says
    otherwise.
@@ -130,7 +137,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
    everything; without `channel` a member reads its own view.
  
  ## Addressing
-@@ -295,7 +295,7 @@
+@@ -295,7 +296,7 @@
    but it may be read by nobody for a long time. Put the `@` on.
  - **Mentions cross channels.** `@name` reaches its worker whatever channel the
    post is in, and `@all` is still everyone. A worker waiting with
@@ -139,7 +146,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
    not for other channels' posts.
  - **`@#channel` calls a whole channel.** `@#parser` wakes every member
    subscribed to `#parser` (and you, the narrator and the monitor), from any
-@@ -312,13 +312,13 @@
+@@ -312,13 +313,13 @@
  
  ## Waiting
  
@@ -155,7 +162,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
  you are between decisions and want to see everything; the default, `true`, is
  right when you are waiting on one specific answer.
  
-@@ -327,7 +327,7 @@
+@@ -327,7 +328,7 @@
  - **`kill` is permanent.** A killed worker cannot be revived; replacing it is a
    fresh `add` with a new brief. Do not use `kill` as a pause — a worker that is
    waiting already costs nothing.
@@ -164,7 +171,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
    `swarm_wait` appear on your first turn *after* the first `swarm add`. On the
    turn that creates the swarm, add every worker and end your turn; do not go
    looking for the tools. Brief each worker to post to the next peer in its
-@@ -348,7 +348,7 @@
+@@ -348,7 +349,7 @@
    startup briefs so it starts working immediately; if it needs context from an
    earlier board post, point it to that post by sequence number (`#4`).
  - **The board outlives the turn.** Everything said is on it, in order, forever;
@@ -173,7 +180,7 @@ Unified diff of every adapted skill against its original (paths relative to `src
  - **Channels only work if `main` stays quiet.** Area chatter in `main` wakes
    every worker, exactly as if there were no channels. Do not over-split either:
    a channel per worker is no channels at all. Archive an area when it is done.
-@@ -359,16 +359,17 @@
+@@ -359,16 +360,17 @@
    conversation and picks up where it left off on the new model. Any member
    (including you, with `name:"coordinator"` or `name` omitted, or a worker
    naming itself) can also switch its own model with `swarm{action:"model", model:"<model>"}`.

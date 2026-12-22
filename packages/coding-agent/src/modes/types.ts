@@ -66,6 +66,7 @@ import type {
 	QueueModel,
 	StatusHudModel,
 	SubagentHudModel,
+	SwarmTrayModel,
 	TodoHudModel,
 	TrayModel,
 	WorkingSpec,
@@ -169,6 +170,8 @@ export interface DockModels {
 	readonly todo: TodoHudModel;
 	/** `subagents` slot: running agents. `onFocus`/`onToggle` are wired by the interactive mode. */
 	readonly subagents: SubagentHudModel;
+	/** Terminal only, under the composer's editor: this session's swarm and its members at work. */
+	readonly swarm: SwarmTrayModel;
 	/** `pendingMessages` slot: steering / follow-up queue. Fed through {@link InteractiveModeContext.updatePendingMessagesDisplay}. */
 	readonly queue: QueueModel;
 	/** `modelCycle` slot: the ctrl+p role track. Fed through {@link InteractiveModeContext.showModelCycleTrack}. */
@@ -1116,6 +1119,11 @@ export interface InteractiveModeContext {
 	runDebugTool(id: string): Promise<void>;
 	showAgentHub(options?: AgentHubOpenOptions): void;
 	showSwarmBoard(url?: string): void;
+	/**
+	 * Esc in a member's conversation opened from the swarm board: go back to the board as it was. False when the
+	 * viewed conversation was opened some other way.
+	 */
+	returnToSwarmBoard(): boolean;
 	resetObserverRegistry(): void;
 
 	// Input handling

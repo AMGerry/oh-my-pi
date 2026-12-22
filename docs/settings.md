@@ -787,9 +787,9 @@ The `swarm.*` keys appear under Tasks / Swarm in the settings UI. See [Swarm](./
 
 | Key                    | Type    | Default | Notes |
 | ---------------------- | ------- | ------- | ----- |
-| `swarm.enabled`        | boolean | `true`  | Swarm tools (`swarm`, `swarm_post`, `swarm_read`, `swarm_wait`, `swarm_schedule`), the four bundled swarm skills, `/swarm`, the `app.swarm.board` key, the board overlay and the status row above the editor. Turning it off closes an open board. |
+| `swarm.enabled`        | boolean | `true`  | Swarm tools (`swarm`, `swarm_post`, `swarm_read`, `swarm_wait`, `swarm_schedule`), the four bundled swarm skills, `/swarm`, the `app.swarm.board` key, the board and the swarm tray under the prompt. Turning it off closes an open board. |
 | `swarm.maxMembers`     | number  | `32`    | Unkilled members per swarm other than the coordinator; an integer from `1` to `256`. The settings UI offers `8`, `16`, `32`, `64`, `128` and `256`. |
-| `swarm.board.tab`      | enum    | `board` | Tab the swarm board shows when opened by `Alt+B` or bare `/swarm`: `board`, `members` or `overview`. A `swarm://` URL opens the tab named by its `tab` query, `board` when the query omits it. |
+| `swarm.board.tab`      | enum    | `board` | Pane that has the keys when `Alt+S`, `/swarm board` or bare `/swarm` opens the swarm board: `board` (Posts), `members` (Roster) or `overview`. A `swarm://` URL names the pane in its `tab` query, `board` when the query omits it. |
 | `swarm.board.maxBytes` | number  | `65536` | Bytes read from each of the narrator's `view.json` and the coordinator's `plan.json`; an integer from `1024` to `65536`. `view.html` reads up to the smaller of this value and `49152`. |
 | `swarm.wait.maxMs`     | number  | `0`     | Longest park of one `swarm_wait` call in milliseconds; an integer from `0` to `86400000`. `0` parks on board events alone; a positive value returns the visible posts after `since` with `timedOut: true` when it elapses. |
 

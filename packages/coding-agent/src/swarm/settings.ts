@@ -33,11 +33,11 @@ export const cfgSwarmBoardTab = register({
 	ui: {
 		tab: "tasks",
 		group: "Swarm",
-		label: "Board Tab",
-		description: "Initial tab when opening the swarm board",
+		label: "Board Opens On",
+		description: "Part of the swarm board that has the keys when it opens",
 		options: [
-			{ value: "board", label: "Board" },
-			{ value: "members", label: "Members" },
+			{ value: "board", label: "Posts" },
+			{ value: "members", label: "Roster" },
 			{ value: "overview", label: "Overview" },
 		],
 	},

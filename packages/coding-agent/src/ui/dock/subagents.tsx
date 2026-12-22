@@ -114,7 +114,7 @@ const assignmentPreviews = new HomeTextMemo(assignment =>
 );
 
 /** The call a running agent's preview row shows, from its progress. */
-function previewCall(session: ObservableSession): SubagentCall | undefined {
+export function previewCall(session: ObservableSession): SubagentCall | undefined {
 	const progress = session.progress;
 	if (progress?.status !== "running") return undefined;
 	const running = progress.currentTool;

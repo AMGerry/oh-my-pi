@@ -5,6 +5,7 @@ import "./status";
 import "./jobs";
 import "./todo";
 import "./subagents";
+import "./swarm-tray";
 import "./queue";
 import "./track";
 import "./widgets";

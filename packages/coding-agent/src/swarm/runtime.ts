@@ -602,7 +602,8 @@ export class SwarmRuntime implements SwarmApi {
 				board.setChannel(channel, { ...area, subscribers: [...new Set([...area.subscribers, ...names])] });
 			}
 			for (const launch of launches) {
-				const post = this.append(actor.id, actor.name, `@${launch.name} ${launch.brief}`, channels[0] ?? "main");
+				const text = `@${launch.name} ${launch.brief}`;
+				const post = this.append(actor.id, actor.name, text, channels[0] ?? "main", "brief");
 				this.#wakeWaiters(board, post);
 			}
 			const cursor = board.head;
@@ -945,8 +946,8 @@ export class SwarmRuntime implements SwarmApi {
 	}
 
 	/** The append is durable when observers receive the event. */
-	append(id: string, agent: string, text: string, channel?: string): BoardPost {
-		const post = this.board(id).append(agent, text, channel);
+	append(id: string, agent: string, text: string, channel?: string, kind?: BoardPost["kind"]): BoardPost {
+		const post = this.board(id).append(agent, text, channel, kind);
 		this.notify({ type: "post", swarmId: id, post });
 		return post;
 	}

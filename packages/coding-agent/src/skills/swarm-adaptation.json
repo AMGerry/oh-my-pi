@@ -6,7 +6,7 @@
 		{
 			"path": "swarm/SKILL.md",
 			"originalSha256": "5232a7982b95ce5cfc3e5c7f503af08f9006218d6f86a9f751d95289dfa80f96",
-			"adaptedSha256": "23eee65f3649e70e83a8a03176a747078fad618ec144e296e33192ccec6df82e",
+			"adaptedSha256": "6c29ad521144c3d0d2a2f6f388cbb1fbe5ccd2ba758537e8f6052f0e2418294f",
 			"operations": [
 				{
 					"before": "post_message",
@@ -66,6 +66,11 @@
 				{
 					"before": "or, if quota is back or\n  AI credits now cover it, post to each by name so it picks up its work.",
 					"after": "or, if quota is back,\n  post to each by name so it picks up its work.",
+					"count": 1
+				},
+				{
+					"before": "   swarm with the `boardUri` value of your latest `add` or `status` result,\n   on its own line, exactly as given, and do the same whenever the user asks\n   what the swarm is doing. If none is in view, call `swarm{action:\"status\"}`.\n   If it is empty, offer none. Never write a board link or command yourself.\n",
+					"after": "   swarm with this line on its own, and do the same whenever the user asks\n   what the swarm is doing:\n   `Run /swarm board (default shortcut alt+s) to open the live board.`\n   Give the `boardUri` link of your latest `add` or `status` result only when\n   the user asks for a link. Never write a board link yourself.\n",
 					"count": 1
 				}
 			]

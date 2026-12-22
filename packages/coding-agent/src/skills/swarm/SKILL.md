@@ -113,10 +113,11 @@ Do not load `swarm_monitor` yourself. Leave `model` off and name it `monitor`;
 a replacement for a killed one is `monitor-2` (then `-3`, …).
 
 5. **Show the user the board.** End the reply on the turn that creates the
-   swarm with the `boardUri` value of your latest `add` or `status` result,
-   on its own line, exactly as given, and do the same whenever the user asks
-   what the swarm is doing. If none is in view, call `swarm{action:"status"}`.
-   If it is empty, offer none. Never write a board link or command yourself.
+   swarm with this line on its own, and do the same whenever the user asks
+   what the swarm is doing:
+   `Run /swarm board (default shortcut alt+s) to open the live board.`
+   Give the `boardUri` link of your latest `add` or `status` result only when
+   the user asks for a link. Never write a board link yourself.
 
 Name workers for their job — `parser`, `verifier`, `docs` — never `agent-1`.
 `@verifier the tests pass now` says who it is for and what it is about in three

@@ -1,24 +1,23 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * The swarm board sheet: Board, Members and Overview tabs over a read-only
- * board projection ({@link buildSwarmBoardRows}). Rows are selectable; Enter
- * (or a row's action button in Tern) runs the chosen action: a `#seq`
- * citation of a post the board has jumps to it on the Board tab, any other
- * action goes to the host. The sheet re-reads its source on every
- * notification and unsubscribes when it unmounts.
+ * The swarm board: a read-only view of one board that reads its source again
+ * on every notification and unsubscribes when it unmounts.
  *
- * Tern receives a card with the tab strip, the keyed feed (each row's text
- * and action buttons) and the footer buttons. The terminal draws its own
- * framed sheet from the same model (`styles/panels/swarm-board.ts`).
+ * The terminal draws the full-screen board (`styles/panels/swarm-board.ts`)
+ * from {@link SwarmPanesModel}: Overview, Roster, Posts and Message panes.
+ * Tern receives a card from {@link SwarmBoardModel}: a Board, Members and
+ * Overview tab strip, the keyed feed (each row's text and action buttons) and
+ * the footer buttons. In both, a `#seq` citation of a post the board has
+ * selects that post, and any other action goes to the host.
  */
-import { type JSXNode, type KeyEvent, onCleanup, untrack } from "@oh-my-pi/pi-tui";
+import { type JSXNode, type KeyEvent, nativeRendering, onCleanup, untrack } from "@oh-my-pi/pi-tui";
 import type { SwarmBoardState, SwarmBoardTab } from "../../../modes/view-model/overlays/swarm-board-types";
 import type { NarratorAction } from "../../../modes/view-model/overlays/swarm-view-model";
 import "../../styles/panels/swarm-board";
 import { SWARM_BOARD_ROLE } from "../../styles/panels/swarm-board";
-import { rowsRole } from "../sheet";
 import { ActionButton, Hints } from "./common";
 import { navigateAct, SWARM_TAB_LABELS, SWARM_TABS, SwarmBoardModel } from "./swarm-board-model";
+import { SwarmPanesModel, type SwarmPanesView } from "./swarm-panes";
 
 export interface SwarmBoardProps {
 	readonly getState: () => SwarmBoardState;
@@ -30,6 +29,8 @@ export interface SwarmBoardProps {
 	readonly onCustomPage?: () => void;
 	readonly initialTab?: SwarmBoardTab;
 	readonly since?: number;
+	/** The terminal board's selection, filter, focus and zoom to open with, in place of `initialTab` and `since`. */
+	readonly view?: SwarmPanesView;
 	/** Terminal rows (`shell.size().rows`). */
 	readonly rows: () => number;
 	readonly ref?: (handle: SwarmBoardHandle) => void;
@@ -37,6 +38,8 @@ export interface SwarmBoardProps {
 
 export interface SwarmBoardHandle {
 	readonly tab: () => SwarmBoardTab;
+	/** The terminal board's selection, filter, focus and zoom, to reopen it as it was. */
+	readonly view: () => SwarmPanesView;
 	showTab(tab: SwarmBoardTab, seq?: number): void;
 	showSince(tab: SwarmBoardTab, since: number): void;
 	/** Keys offered on the layer (the controller mounts with `{ onKey: key => handle.onKey(key) }`). */
@@ -79,27 +82,37 @@ function Feed(props: { readonly model: SwarmBoardModel }): JSXNode {
 
 export function SwarmBoard(props: SwarmBoardProps): JSXNode {
 	const model = new SwarmBoardModel(props);
-	const unsubscribe = props.subscribe(() => model.reload());
+	const panes = new SwarmPanesModel(props, props.view);
+	const active = (): SwarmBoardModel | SwarmPanesModel => (untrack(nativeRendering) ? model : panes);
+	const unsubscribe = props.subscribe(() => {
+		model.reload();
+		panes.reload();
+	});
 	onCleanup(() => {
 		model.dispose();
+		panes.dispose();
 		unsubscribe();
 	});
 	props.ref?.({
-		tab: () => model.tab,
-		showTab: (tab, seq) => model.showTab(tab, seq),
-		showSince: (tab, since) => model.showSince(tab, since),
-		onKey: key => model.onKey(key),
+		tab: () => active().tab,
+		view: () => panes.view(),
+		showTab: (tab, seq) => active().showTab(tab, seq),
+		showSince: (tab, since) => active().showSince(tab, since),
+		onKey: key => active().onKey(key),
 	});
 	return () => {
+		if (!nativeRendering())
+			return (
+				<col
+					key="swarm"
+					role={SWARM_BOARD_ROLE}
+					term={() => ({ model: panes, rev: panes.rev(), now: panes.now() })}
+					grow={1}
+				/>
+			);
 		model.rev();
 		return untrack(() => (
-			<col
-				key="swarm"
-				role={rowsRole(SWARM_BOARD_ROLE)}
-				term={() => ({ model, rev: model.rev() })}
-				grow={1}
-				onAction={act => model.onAction(act)}
-			>
+			<col key="swarm" grow={1} onAction={act => model.onAction(act)}>
 				<card key="sheet" role="omp.overlay.swarm" head={`${model.title} · #${model.state.head}`} grow={1}>
 					<tabs key="tabs" items={TAB_ITEMS} active={model.tab} onSelect={item => model.onTabSelect(item)} />
 					<Feed model={model} />

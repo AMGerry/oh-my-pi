@@ -20,6 +20,8 @@ export const postSchema = type({
 	"channel?": memberNameSchema,
 	mentions: "string[]",
 	all: "boolean",
+	// The assignment a member was added with.
+	"kind?": "'brief'",
 });
 export type BoardPost = typeof postSchema.infer;
 
