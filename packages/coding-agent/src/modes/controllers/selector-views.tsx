@@ -45,6 +45,34 @@ export function usageDashboardView(native: boolean, content: JSXNode, onKey: (ke
 	);
 }
 
+/** Tern supplies the title, the scrolling body and the pinned action bar for the swarm board. */
+export function swarmBoardView(
+	native: boolean,
+	content: JSXNode,
+	head: () => string,
+	onKey: (key: KeyEvent) => boolean,
+	onClose: () => void,
+): JSXNode {
+	if (!native) return fullscreenMenuView("swarm-board", content, onKey);
+	return (
+		<overlay
+			key="swarm-board"
+			role="omp.overlay.swarm"
+			anchor="center"
+			size="lg"
+			modal
+			head={head}
+			actions={{ outside: "dismiss" }}
+			onAction={act => {
+				if (act === "dismiss") onClose();
+			}}
+			onKey={onKey}
+		>
+			{content}
+		</overlay>
+	);
+}
+
 /** A sheet across the foot of the screen over the transcript (the session model picker). */
 export function bottomSheetView(key: string, content: JSXNode): JSXNode {
 	return (

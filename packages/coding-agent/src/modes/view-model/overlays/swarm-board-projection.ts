@@ -1,5 +1,6 @@
 import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
+import { clockTime } from "../../../swarm/display";
 import type { SwarmBoardState, SwarmBoardTab } from "./swarm-board-types";
 import type { NarratorAction, NarratorRef } from "./swarm-view-model";
 
@@ -7,6 +8,8 @@ export interface SwarmBoardRow {
 	readonly key: string;
 	readonly title: string;
 	readonly text?: string;
+	/** `text` is Markdown (a post). */
+	readonly markdown?: boolean;
 	readonly meta?: string;
 	readonly tone?: "accent" | "muted" | "warning" | "error" | "success";
 	readonly actions?: readonly NarratorAction[];
@@ -27,8 +30,9 @@ export function buildSwarmBoardRows(state: SwarmBoardState, tab: SwarmBoardTab, 
 				key: `post-${post.seq}`,
 				title: `#${post.seq}  ${post.agent}`,
 				text: post.text,
-				meta: `${post.channel ?? "main"} · ${post.time}`,
-				actions: [{ type: "open_conv", target: post.agent, label: post.agent }],
+				markdown: true,
+				meta: `${post.channel ?? "main"} · ${clockTime(post.time)}`,
+				actions: [{ type: "open_conv", target: post.agent, label: "Conversation" }],
 			});
 		}
 		if (!state.posts.length) rows.push({ key: "empty-board", title: "Board is empty", tone: "muted" });
@@ -36,7 +40,9 @@ export function buildSwarmBoardRows(state: SwarmBoardState, tab: SwarmBoardTab, 
 		for (const member of state.members) {
 			const wake =
 				member.wakeMode === null ? "" : `${member.wakeMode} after #${member.waitSince ?? member.lastReadSeq}`;
-			const activity = member.lastPostTime ? `Last post #${member.lastPostSeq} · ${member.lastPostTime}` : "";
+			const activity = member.lastPostTime
+				? `Last post #${member.lastPostSeq} · ${clockTime(member.lastPostTime)}`
+				: "";
 			rows.push({
 				key: `member-${member.name}`,
 				title: `${member.name} · ${member.state}`,

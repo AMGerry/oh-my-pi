@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- In Tern, the swarm board shows each post as a full-width card with its Markdown and the time, keeps its buttons pinned under the scrolling list, and scrolls to the post you select with the keys.
 - The `powershell` tool returns umlauts, `€` and other non-ASCII output intact on consoles with a legacy code page.
 - On Windows, a swarm keeps its members, model picks and worktrees when the same session or folder path is spelled in another case, instead of refusing them as belonging to another conversation or swarm.
 - On Windows, a background fork auto-update no longer opens an empty console window while it installs.

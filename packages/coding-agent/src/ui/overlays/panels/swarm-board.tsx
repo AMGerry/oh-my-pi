@@ -5,18 +5,26 @@
  *
  * The terminal draws the full-screen board (`styles/panels/swarm-board.ts`)
  * from {@link SwarmPanesModel}: Overview, Roster, Posts and Message panes.
- * Tern receives a card from {@link SwarmBoardModel}: a Board, Members and
- * Overview tab strip, the keyed feed (each row's text and action buttons) and
- * the footer buttons. In both, a `#seq` citation of a post the board has
+ * Tern draws a sheet (`swarmBoardView`) over the body built here from
+ * {@link SwarmBoardModel}: a Board, Members and Overview tab strip, the feed
+ * with a card per row, and the action bar it pins under the scrolling feed. In both, a `#seq` citation of a post the board has
  * selects that post, and any other action goes to the host.
  */
 import { type JSXNode, type KeyEvent, nativeRendering, onCleanup, untrack } from "@oh-my-pi/pi-tui";
 import type { SwarmBoardState, SwarmBoardTab } from "../../../modes/view-model/overlays/swarm-board-types";
+import type { SwarmBoardRow } from "../../../modes/view-model/overlays/swarm-board-projection";
 import type { NarratorAction } from "../../../modes/view-model/overlays/swarm-view-model";
 import "../../styles/panels/swarm-board";
 import { SWARM_BOARD_ROLE } from "../../styles/panels/swarm-board";
-import { ActionButton, Hints } from "./common";
-import { navigateAct, SWARM_TAB_LABELS, SWARM_TABS, SwarmBoardModel } from "./swarm-board-model";
+import { ActionButton } from "./common";
+import {
+	activateAct,
+	navigateAct,
+	SWARM_TAB_LABELS,
+	SWARM_TABS,
+	SwarmBoardModel,
+	selectAct,
+} from "./swarm-board-model";
 import { SwarmPanesModel, type SwarmPanesView } from "./swarm-panes";
 
 export interface SwarmBoardProps {
@@ -37,6 +45,8 @@ export interface SwarmBoardProps {
 }
 
 export interface SwarmBoardHandle {
+	/** The sheet title Tern shows: the swarm and its newest post. */
+	readonly head: () => string;
 	readonly tab: () => SwarmBoardTab;
 	/** The terminal board's selection, filter, focus and zoom, to reopen it as it was. */
 	readonly view: () => SwarmPanesView;
@@ -47,36 +57,35 @@ export interface SwarmBoardHandle {
 }
 
 const TAB_ITEMS = SWARM_TABS.map(tab => ({ id: tab, label: SWARM_TAB_LABELS[tab] }));
-const NAV_HINTS = [
-	{ keys: ["tab"], label: "View" },
-	{ keys: ["up", "down"], label: "Move" },
-] as const;
 
-function Feed(props: { readonly model: SwarmBoardModel }): JSXNode {
-	const { model } = props;
+/** One row of the feed: a card with the row's title, facts, text and action buttons; a bare head when it has only a title. */
+function FeedRow(props: { readonly model: SwarmBoardModel; readonly row: SwarmBoardRow }): JSXNode {
+	const { model, row } = props;
+	const reveal = model.reveal;
 	return (
-		<list
-			key="feed"
-			selected={model.selectedKey ?? null}
-			actions={{ click: "select", dblclick: "activate" }}
-			grow={1}
-			onSelect={item => void model.selectKey(item)}
-			onActivate={item => model.activateKey(item)}
+		<card
+			key={row.key}
+			head={row.title}
+			meta={row.meta}
+			tone={row.tone}
+			variant={row.text || row.meta || row.actions?.length ? undefined : "bare"}
+			selected={row.key === model.selectedKey}
+			shrink={0}
+			min={{ w: 1 }}
+			reveal={reveal?.key === row.key ? { at: "start", n: reveal.n } : undefined}
+			actions={{ click: selectAct(row.key), dblclick: activateAct(row.key) }}
 		>
-			{model.rows.map(row => (
-				<item key={row.key} label={row.title} value={row.meta} tone={row.tone}>
-					{row.text && <text key="text" text={row.text} wrap="word" />}
-					{row.actions?.length && (
-						<row key="actions" gap="sm" wrap>
-							{row.actions.map(action => {
-								const act = navigateAct(row.key, action);
-								return <ActionButton id={act} nodeKey={act} label={action.label} />;
-							})}
-						</row>
-					)}
-				</item>
-			))}
-		</list>
+			{row.text &&
+				(row.markdown ? <md key="text" text={row.text} /> : <text key="text" text={row.text} wrap="word" />)}
+			{row.actions?.length && (
+				<row key="actions" gap="sm" wrap>
+					{row.actions.map(action => {
+						const act = navigateAct(row.key, action);
+						return <ActionButton id={act} nodeKey={act} label={action.label} />;
+					})}
+				</row>
+			)}
+		</card>
 	);
 }
 
@@ -94,6 +103,7 @@ export function SwarmBoard(props: SwarmBoardProps): JSXNode {
 		unsubscribe();
 	});
 	props.ref?.({
+		head: () => (model.rev(), `${model.title} · #${model.state.head}`),
 		tab: () => active().tab,
 		view: () => panes.view(),
 		showTab: (tab, seq) => active().showTab(tab, seq),
@@ -112,17 +122,18 @@ export function SwarmBoard(props: SwarmBoardProps): JSXNode {
 			);
 		model.rev();
 		return untrack(() => (
-			<col key="swarm" grow={1} onAction={act => model.onAction(act)}>
-				<card key="sheet" role="omp.overlay.swarm" head={`${model.title} · #${model.state.head}`} grow={1}>
-					<tabs key="tabs" items={TAB_ITEMS} active={model.tab} onSelect={item => model.onTabSelect(item)} />
-					<Feed model={model} />
-					<row key="footer" gap="md" wrap align="center">
-						<Hints hints={NAV_HINTS} />
-						{model.customPageAvailable() && <ActionButton id="custom-page" label="Custom page" keys={["o"]} />}
-						<ActionButton id="refresh" label="Refresh" keys={["r"]} />
-						<ActionButton id="close" label="Close" keys={["escape"]} />
-					</row>
-				</card>
+			<col key="swarm" gap="md" align="stretch" grow={1} onAction={act => model.onAction(act)}>
+				<tabs key="tabs" items={TAB_ITEMS} active={model.tab} onSelect={item => model.onTabSelect(item)} />
+				<col key="feed" gap="sm" align="stretch" grow={1}>
+					{model.rows.map(row => (
+						<FeedRow model={model} row={row} />
+					))}
+				</col>
+				<row key="actions" role="omp.actions" gap="sm" align="center">
+					{model.customPageAvailable() && <ActionButton id="custom-page" label="Custom page" keys={["o"]} />}
+					<ActionButton id="refresh" label="Refresh" keys={["r"]} />
+					<ActionButton id="close" label="Close" keys={["escape"]} />
+				</row>
 			</col>
 		));
 	};

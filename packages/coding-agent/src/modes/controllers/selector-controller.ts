@@ -182,6 +182,7 @@ import {
 	REWIND_PAGE,
 	successText,
 	transcriptFocus,
+	swarmBoardView,
 	usageDashboardView,
 } from "./selector-views";
 
@@ -3109,11 +3110,11 @@ export class SelectorController {
 				}
 			};
 			let board: SwarmBoardHandle | undefined;
-			this.#showFullscreenMenu(
-				"swarm-board",
-				menu,
-				() =>
-					SwarmBoard({
+			const onKey = (key: KeyEvent): boolean => board?.onKey(key) ?? false;
+			// The layer keeps focus: the board rebuilds its body on every change.
+			menu.handle = this.#showScreen(
+				() => {
+					const content = SwarmBoard({
 						getState: () => source.getState(),
 						subscribe: listener => source.subscribe(listener),
 						refresh: () => source.refresh(),
@@ -3128,10 +3129,22 @@ export class SelectorController {
 							board = handle;
 							this.#swarmBoard = handle;
 						},
-					}),
+					});
+					return swarmBoardView(
+						this.ctx.shell.native(),
+						content,
+						() => board?.head() ?? "",
+						onKey,
+						() => this.#closeMenu(menu),
+					);
+				},
 				{
-					onKey: key => board?.onKey(key) ?? false,
+					focus: root => {
+						menu.focus = root;
+						return root;
+					},
 					onClose: () => {
+						this.#releaseMenu("swarm-board", menu);
 						if (this.#swarmBoard === board) this.#swarmBoard = undefined;
 					},
 				},

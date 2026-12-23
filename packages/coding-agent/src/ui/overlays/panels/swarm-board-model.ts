@@ -22,6 +22,22 @@ export const SWARM_TAB_LABELS: Readonly<Record<SwarmBoardTab, string>> = {
 	overview: "Overview",
 };
 
+/** The native action string of a click on row `rowKey`: select it. */
+export function selectAct(rowKey: string): string {
+	return `select:${rowKey}`;
+}
+
+/** The native action string of a double click on row `rowKey`: run its first action. */
+export function activateAct(rowKey: string): string {
+	return `activate:${rowKey}`;
+}
+
+/** A row to scroll to; `n` grows with every request. */
+export interface RowReveal {
+	readonly key: string;
+	readonly n: number;
+}
+
 /** What the board reads from and reports to its host. */
 export interface SwarmBoardSourceOptions {
 	readonly getState: () => SwarmBoardState;
@@ -53,6 +69,7 @@ export class SwarmBoardModel {
 	#rows: SwarmBoardRow[];
 	#selected = 0;
 	#action = 0;
+	#reveal: RowReveal | undefined;
 	#unreadSince: number;
 	#disposed = false;
 
@@ -67,6 +84,7 @@ export class SwarmBoardModel {
 			const unread = this.#rows.findIndex(item => item.key === "unread");
 			this.#selected = unread >= 0 ? unread : Math.max(0, this.#rows.length - 1);
 		}
+		this.#scrollToSelected();
 	}
 
 	get state(): SwarmBoardState {
@@ -87,6 +105,10 @@ export class SwarmBoardModel {
 	}
 	get selectedKey(): string | undefined {
 		return this.#rows[this.#selected]?.key;
+	}
+	/** The row the feed scrolls to: the last one selected by key, citation or update. */
+	get reveal(): RowReveal | undefined {
+		return this.#reveal;
 	}
 	/** Index of the chosen action of the selected row. */
 	get action(): number {
@@ -110,6 +132,7 @@ export class SwarmBoardModel {
 		const restored = this.#rows.findIndex(item => item.key === selected);
 		this.#selected = atEnd ? Math.max(0, this.#rows.length - 1) : Math.max(0, restored);
 		this.#action = 0;
+		if (this.selectedKey !== selected) this.#scrollToSelected();
 		this.#bump();
 	}
 
@@ -126,6 +149,7 @@ export class SwarmBoardModel {
 						this.#rows.findIndex(item => item.key === `post-${seq}`),
 					);
 		this.#action = 0;
+		this.#scrollToSelected();
 		this.#bump();
 	}
 
@@ -136,26 +160,26 @@ export class SwarmBoardModel {
 		this.showTab(tab, first?.seq ?? this.#state.posts.at(-1)?.seq);
 	}
 
-	/** Select row `index` (clamped). */
+	/** Select row `index` (clamped) and scroll to it. */
 	select(index: number): void {
-		this.#selected = Math.max(0, Math.min(this.#rows.length - 1, index));
-		this.#action = 0;
+		this.#pick(Math.max(0, Math.min(this.#rows.length - 1, index)));
+		this.#scrollToSelected();
 		this.#bump();
 	}
 
-	/** Select the row keyed `key`; false when no row has it. */
-	selectKey(key: string): boolean {
+	/** A click on the row keyed `key`: select it where it stands. */
+	clickKey(key: string): void {
 		const index = this.#rows.findIndex(item => item.key === key);
-		if (index < 0) return false;
-		this.select(index);
-		return true;
+		if (index < 0) return;
+		this.#pick(index);
+		this.#bump();
 	}
 
-	/** Select the row keyed `key` and run its first action. */
+	/** A double click on the row keyed `key`: select it and run its first action. */
 	activateKey(key: string): void {
 		const index = this.#rows.findIndex(item => item.key === key);
 		if (index < 0) return;
-		this.select(index);
+		this.clickKey(key);
 		this.#activate(index, 0);
 	}
 
@@ -228,17 +252,19 @@ export class SwarmBoardModel {
 		return false;
 	}
 
-	/** A native action: `close`, `refresh`, `custom-page` or a row's `navigate:` string. */
+	/** A native action: `close`, `refresh`, `custom-page`, or a row's `select:`, `activate:` or `navigate:` string. */
 	onAction(act: string): void {
 		if (this.#disposed) return;
 		if (act === "close") this.#options.onClose();
 		else if (act === "refresh") this.#options.refresh();
 		else if (act === "custom-page") this.openCustomPage();
+		else if (act.startsWith("select:")) this.clickKey(act.slice("select:".length));
+		else if (act.startsWith("activate:")) this.activateKey(act.slice("activate:".length));
 		else if (act.startsWith("navigate:")) {
 			for (const [index, item] of this.#rows.entries()) {
 				const action = item.actions?.findIndex(candidate => act === navigateAct(item.key, candidate)) ?? -1;
 				if (action < 0) continue;
-				this.select(index);
+				this.clickKey(item.key);
 				this.#activate(index, action);
 				return;
 			}
@@ -262,6 +288,16 @@ export class SwarmBoardModel {
 		if (action.type === "board_post" && this.#state.posts.some(post => post.seq === action.target))
 			this.showTab("board", action.target);
 		else this.#options.onNavigate(action);
+	}
+
+	#pick(index: number): void {
+		this.#selected = index;
+		this.#action = 0;
+	}
+
+	#scrollToSelected(): void {
+		const key = this.selectedKey;
+		if (key !== undefined) this.#reveal = { key, n: (this.#reveal?.n ?? 0) + 1 };
 	}
 
 	#bump(): void {

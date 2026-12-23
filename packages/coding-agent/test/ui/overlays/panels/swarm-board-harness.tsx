@@ -16,6 +16,7 @@ import { decodeKey } from "@oh-my-pi/pi-tui/driver/input/keys";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { widgetFor, type WidgetContext } from "@oh-my-pi/pi-tui/term/widgets";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { selectAct } from "../../../../src/ui/overlays/panels/swarm-board-model";
 import {
 	buildSwarmBoardRows,
 	type SwarmBoardRow,
@@ -245,10 +246,12 @@ export class Board {
 		return this.handle.tab();
 	}
 
-	/** The selected row key, as the feed tells Tern. */
+	/** The key of the row Tern draws selected. */
 	get selectedKey(): string | undefined {
-		const selected = propOf(this.node("feed"), "selected");
-		return typeof selected === "string" ? selected : undefined;
+		return this.node("feed")
+			.children()
+			.find(row => propOf(row, "selected") === true)
+			?.key();
 	}
 
 	node(key: string): UiNode {
@@ -266,7 +269,9 @@ export class Board {
 
 	/** The navigation action strings of one row's buttons, in order. */
 	actsOf(rowKey: string): string[] {
-		const item = findNode(this.node("feed"), candidate => candidate.kind === "item" && candidate.key() === rowKey);
+		const item = this.node("feed")
+			.children()
+			.find(row => row.key() === rowKey);
 		if (!item) return [];
 		return allNodes(item).flatMap(candidate => {
 			const act = clickAct(candidate);
@@ -287,7 +292,7 @@ export class Board {
 	}
 
 	select(item: string): void {
-		this.emit("feed", { type: "select", key: "feed", item });
+		this.action(selectAct(item));
 	}
 
 	action(act: string): void {

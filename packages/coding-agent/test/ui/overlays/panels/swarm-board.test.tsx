@@ -11,6 +11,8 @@ import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { buildSwarmBoardRows } from "../../../../src/modes/view-model/overlays/swarm-board-projection";
 import type { SwarmBoardPost, SwarmBoardState } from "../../../../src/modes/view-model/overlays/swarm-board-types";
 import type { NarratorView } from "../../../../src/modes/view-model/overlays/swarm-view-model";
+import { clockTime } from "../../../../src/swarm/display";
+import { activateAct } from "../../../../src/ui/overlays/panels/swarm-board-model";
 import {
 	ALICE,
 	allNodes,
@@ -129,7 +131,7 @@ describe("keyboard", () => {
 		board.press("j");
 		expect(board.selectedKey).toBe("post-3");
 		board.press(ENTER);
-		expect(harness.navigations).toEqual([{ type: "open_conv", target: "bob", label: "bob" }]);
+		expect(harness.navigations).toEqual([{ type: "open_conv", target: "bob", label: "Conversation" }]);
 	});
 
 	it("opens a member's conversation from the Members tab", () => {
@@ -515,13 +517,12 @@ describe("members", () => {
 });
 
 describe("Tern", () => {
-	it("sends one card with tabs, a keyed feed and the footer actions", () => {
+	it("draws a card per row between the tabs and the pinned action bar", () => {
 		const board = new Harness().open();
-		const sheet = board.node("sheet");
 
-		expect(sheet.kind).toBe("card");
-		expect(propOf(sheet, "role")).toBe("omp.overlay.swarm");
-		expect(propOf(sheet, "head")).toBe("Native swarm · #3");
+		expect(board.root.children().map(child => child.key())).toEqual(["tabs", "feed", "actions"]);
+		expect(propOf(board.root.children().at(-1)!, "role")).toBe("omp.actions");
+		expect(board.handle.head()).toBe("Native swarm · #3");
 		const tabs = board.node("tabs");
 		expect(propOf(tabs, "active")).toBe("board");
 		expect(propOf(tabs, "items")).toEqual([
@@ -531,7 +532,47 @@ describe("Tern", () => {
 		]);
 		expect(board.selectedKey).toBe("post-3");
 		expect(board.feedKeys()).toEqual(["post-1", "post-2", "post-3"]);
+		expect(
+			board
+				.node("feed")
+				.children()
+				.map(row => row.kind),
+		).toEqual(["card", "card", "card"]);
 		expect(allNodes(board.root).map(clickAct)).toEqual(expect.arrayContaining(["refresh", "close"]));
+	});
+
+	it("sends a post as Markdown and a member's details as text", () => {
+		const board = new Harness().open();
+		const kinds = (row: string) =>
+			board
+				.node(row)
+				.children()
+				.map(child => child.kind);
+
+		expect(kinds("post-1")).toEqual(["md", "row"]);
+		board.handle.showTab("members");
+		expect(kinds("member-alice")).toEqual(["text", "row"]);
+	});
+
+	it("scrolls to a row picked by key and leaves the scroll alone on clicks and unrelated updates", () => {
+		const harness = new Harness();
+		const board = harness.open();
+		const reveals = () =>
+			board
+				.node("feed")
+				.children()
+				.flatMap(row => (row.reveal() ? [{ row: row.key(), reveal: row.reveal() }] : []));
+		const opened = reveals();
+		expect(opened.map(entry => entry.row)).toEqual(["post-3"]);
+
+		board.select("post-1");
+		harness.publish(boardState());
+		expect(board.selectedKey).toBe("post-1");
+		expect(reveals()).toEqual(opened);
+
+		board.press("j");
+		expect(board.selectedKey).toBe("post-2");
+		expect(reveals().map(entry => entry.row)).toEqual(["post-2"]);
 	});
 
 	it("switches tabs from the tab strip and ignores unknown ids", () => {
@@ -552,9 +593,9 @@ describe("Tern", () => {
 		expect(board.selectedKey).toBe("post-1");
 		expect(harness.navigations).toEqual([]);
 
-		board.emit("feed", { type: "activate", key: "feed", item: "post-2" });
+		board.action(activateAct("post-2"));
 		expect(board.selectedKey).toBe("post-2");
-		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "alice" }]);
+		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "Conversation" }]);
 
 		board.select("post-404");
 		expect(board.selectedKey).toBe("post-2");
@@ -578,7 +619,7 @@ describe("Tern", () => {
 
 		board.action(acts[0]!);
 		expect(board.selectedKey).toBe("post-2");
-		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "alice" }]);
+		expect(harness.navigations).toEqual([{ type: "open_conv", target: "alice", label: "Conversation" }]);
 	});
 
 	describe("action identity", () => {
@@ -728,7 +769,7 @@ describe("text hygiene", () => {
 		const post1 = buildSwarmBoardRows(hostileState(), "board", 0).find(item => item.key === "post-1");
 
 		expect(post1?.text).toBe("hello link clear end");
-		expect(post1?.meta).toBe("chan · 2026-10-06T04:11:00Z");
+		expect(post1?.meta).toBe(`chan · ${clockTime("2026-10-06T04:11:00Z")}`);
 	});
 
 	it("sends Tern only clean strings", () => {
