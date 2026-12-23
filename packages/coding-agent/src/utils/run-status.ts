@@ -30,7 +30,7 @@ export type BlockedStatus = { readonly state: "blocked"; readonly kind: BlockedK
 /**
  * The agent's run status, in OSC 7501 terms:
  * - `idle`: at the prompt waiting for an instruction, including after the user interrupts a run;
- * - `working`: running;
+ * - `working`: running; the report's `msg` is the step from {@link setRunStep};
  * - `blocked`: waiting on the user; `msg` says for what;
  * - `done`: finished a turn whose result the user has not looked at yet;
  * - `error`: the turn failed; `msg` says why.
@@ -53,6 +53,8 @@ const MSG_MAX_BYTES = 2048;
 const runtime: {
 	/** The event flow's status, set by {@link setRunStatus}. */
 	status: RunFlowStatus;
+	/** What a `working` run is doing, set by {@link setRunStep}. */
+	step: string | undefined;
 	/** Open dialogs' holds from {@link holdBlockedStatus}, newest last. */
 	dialogs: BlockedStatus[];
 	/** `terminal.programStatus`; off removes the record and stops reporting. */
@@ -68,6 +70,7 @@ const runtime: {
 	startup: RunFlowStatus | undefined;
 } = {
 	status: { state: "idle" },
+	step: undefined,
 	dialogs: [],
 	enabled: true,
 	supported: false,
@@ -103,7 +106,13 @@ function formatReport(status: RunStatus): string {
 	let body = `state=${status.state}`;
 	if (status.state === "blocked") body += `:kind=${status.kind}`;
 	body += `:app=${APP_NAME}`;
-	const msg = encodeMsg(status.state === "blocked" || status.state === "error" ? status.msg : undefined);
+	const msg = encodeMsg(
+		status.state === "working"
+			? runtime.step
+			: status.state === "blocked" || status.state === "error"
+				? status.msg
+				: undefined,
+	);
 	if (msg) body += `:msg=${msg}`;
 	return `${OSC_7501}${body}${ST}`;
 }
@@ -153,7 +162,19 @@ function syncPromptZones(): void {
  */
 export function setRunStatus(status: RunFlowStatus): void {
 	runtime.status = status;
+	if (status.state !== "working") runtime.step = undefined;
 	publish();
+}
+
+/**
+ * Name what the run is doing (the working row's label), which a `working` report
+ * carries as its `msg`: Tern shows it under the tab's name. Undefined names nothing;
+ * a run that stops working forgets its step.
+ */
+export function setRunStep(step: string | undefined): void {
+	if (runtime.status.state !== "working" || step === runtime.step) return;
+	runtime.step = step;
+	report();
 }
 
 /**
@@ -229,6 +250,7 @@ export function resendProgramStatus(): void {
 export function initProgramStatus(options?: { startupRun?: boolean }): void {
 	runtime.disposed = false;
 	runtime.dialogs.length = 0;
+	runtime.step = undefined;
 	runtime.startup = undefined;
 	runtime.supported = false;
 	if (options?.startupRun) {

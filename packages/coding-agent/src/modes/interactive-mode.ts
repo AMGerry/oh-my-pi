@@ -214,6 +214,7 @@ import {
 	promptZonesEnabled,
 	setProgramStatusEnabled,
 	setProgramStatusSupported,
+	setRunStep,
 	settleStartupRun,
 } from "../utils/run-status";
 import {
@@ -7663,6 +7664,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Set the working row's label (a function is re-read every frame); no argument restores the default. */
 	setWorkingMessage(message?: string | (() => string)): void {
 		this.#working.setMessage(message);
+		setRunStep(typeof message === "function" ? message() : message);
 	}
 
 	applyPendingWorkingMessage(): void {

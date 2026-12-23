@@ -8,6 +8,7 @@ import {
 	setProgramStatusEnabled,
 	setProgramStatusSupported,
 	setRunStatus,
+	setRunStep,
 	settleStartupRun,
 } from "@oh-my-pi/pi-coding-agent/utils/run-status";
 import * as titleGenerator from "@oh-my-pi/pi-coding-agent/utils/title-generator";
@@ -54,6 +55,29 @@ describe("run status OSC 7501 reporting", () => {
 		disposeProgramStatus();
 		restoreTerminal();
 		vi.restoreAllMocks();
+	});
+
+	it("carries the working run's step as msg and forgets it once the run stops working", () => {
+		setRunStep("before the run");
+		setRunStatus({ state: "working" });
+		setRunStep("Run the type check");
+		setRunStep("Run the type check");
+		question("Delete it?")();
+		setRunStep(undefined);
+		setRunStep("Read the parser");
+		setRunStatus({ state: "done" });
+		setRunStatus({ state: "working" });
+
+		expect(writes).toEqual([
+			status("working"),
+			status("working", "Run the type check"),
+			status("blocked", "Delete it?", "question"),
+			status("working", "Run the type check"),
+			status("working"),
+			status("working", "Read the parser"),
+			status("done"),
+			status("working"),
+		]);
 	});
 
 	it("writes each transition as a whole root record, once, with kind only when blocked and msg as one clean line", () => {

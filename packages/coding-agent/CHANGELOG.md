@@ -8,6 +8,7 @@
 
 ### Added
 
+- While omp works, its program status (OSC 7501) names the current step, so Tern shows it under the tab's name.
 - `/swarm <task>` hands a task to a swarm, `/swarm board` opens its live board.
 - A live swarm shows under the prompt in the terminal: its latest post and post count, then the members at work with what each is doing and for how long. `Down` from an empty prompt and `Enter`, or a click, open the board or a member; `Alt+X` hides it.
 - Swarm members can open any post cited to them as `#N` with `swarm_read` `posts: [N]`, including posts on channels they have not joined.
