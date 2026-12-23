@@ -27,11 +27,10 @@
  */
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
 import { renderMarkdown } from "@oh-my-pi/pi-tui/text/markdown/index";
 import { padTo, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { type Theme, themeCacheId } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatCount } from "@oh-my-pi/pi-utils";
+import { flattenLine, formatCount } from "@oh-my-pi/pi-utils";
 import { plainText, type SwarmBoardRow } from "../../../modes/view-model/overlays/swarm-board-projection";
 import { swarmOverview } from "../../../modes/view-model/overlays/swarm-overview";
 import type { SwarmBoardMember, SwarmBoardPost } from "../../../modes/view-model/overlays/swarm-board-types";

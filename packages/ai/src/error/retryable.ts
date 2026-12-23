@@ -6,6 +6,7 @@ import {
 	Flag,
 	is,
 	isProviderAccountBlock,
+	isPromptPolicyRefusal,
 	isRetryableStreamEnvelopeError,
 	isTransientStreamDropError,
 	isTransientStreamParseError,
@@ -56,7 +57,7 @@ export function isProviderRetryableError(error: unknown): boolean {
 	if (!(error instanceof Error)) return false;
 	// A refused account fails identically on replay, whatever a gateway's retry header says.
 	if (isProviderAccountBlock(error)) return false;
-	if (isUsageLimit(error)) return false;
+	if (isUsageLimit(error) || isPromptPolicyRefusal(error.message)) return false;
 	if (
 		"errorId" in error &&
 		typeof error.errorId === "number" &&

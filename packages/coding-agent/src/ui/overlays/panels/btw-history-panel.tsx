@@ -10,12 +10,13 @@
  * The terminal draws its own boxed sheet from the same model
  * (`styles/panels/btw-history-panel.ts`).
  */
-import { type JSXNode, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, type JSXNode, untrack } from "@oh-my-pi/pi-tui";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { sanitizeDisplayLine, sanitizeDisplayText } from "../../../extensibility/inventory/display-text";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import type { BtwHistoryRecord, BtwHistoryTurn } from "../../../session/btw-history-model";
 import { getBtwLatestTurn } from "../../../session/btw-history-model";
+import { BtwImages, btwQuestionText } from "./btw-question";
 import "../../styles/panels/btw-history-panel";
 import { BtwInjectAnswer } from "./btw-answer";
 import {
@@ -118,8 +119,11 @@ function HistoryList(props: { readonly model: BtwHistoryModel }): JSXNode {
 
 function Turn(props: {
 	readonly turn: BtwHistoryTurn;
+	readonly showImages?: Accessor<boolean>;
 	readonly index: number;
 	readonly block: InjectBlock | undefined;
+	readonly sendAction?: string;
+	readonly sendKey?: string;
 	readonly topicCreatedAt: number;
 }): JSXNode {
 	const { turn, index, block } = props;
@@ -142,7 +146,13 @@ function Turn(props: {
 	// A failed turn with no text says only why it failed.
 	if (turn.answer.trim() || !turn.error) {
 		answer = block ? (
-			<BtwInjectAnswer parts={block.parts} state={block.state} stream={stream} />
+			<BtwInjectAnswer
+				parts={block.parts}
+				state={block.state}
+				stream={stream}
+				sendAction={props.sendAction}
+				sendKey={props.sendKey}
+			/>
 		) : turn.answer.trim() ? (
 			<md text={sanitizeDisplayText(turn.answer)} stream={stream} />
 		) : (
@@ -151,7 +161,11 @@ function Turn(props: {
 	}
 	return (
 		<col key={`turn-${index}`} role="omp.btw.turn">
-			<md text={sanitizeDisplayText(turn.question)} role={index === 0 ? "omp.btw.question" : "omp.btw.followup"} />
+			<md
+				text={sanitizeDisplayText(btwQuestionText(turn))}
+				role={index === 0 ? "omp.btw.question" : "omp.btw.followup"}
+			/>
+			{props.showImages && <BtwImages images={turn.images} showImages={props.showImages} />}
 			<text role="omp.btw.meta" spans={meta} truncate="end" lines={1} />
 			{answer && (
 				<col key="answer" role="omp.btw.answer">
@@ -178,10 +192,12 @@ function Composer(props: { readonly model: BtwHistoryModel; readonly composer: F
 				placeholder="Ask about this answer…"
 				prompt="Follow up: "
 				sendable={false}
+				hold={() => model.holdKeys()}
 				onEdit={event => {
 					const next = applyEdit(composer.draft, event);
 					if (next) model.setDraft(next);
 				}}
+				onHold={event => model.hold(event.held, event.on)}
 			/>
 			{composer.notice && (
 				<text
@@ -196,16 +212,24 @@ function Composer(props: { readonly model: BtwHistoryModel; readonly composer: F
 
 function Thread(props: { readonly model: BtwHistoryModel; readonly record: BtwHistoryRecord }): JSXNode {
 	const { model, record } = props;
+	const turns = displayTurns(record);
+	const canInject = model.canInject(record);
 	return (
 		<col key="thread" role="omp.btw.thread">
-			{displayTurns(record).map((turn, index) => (
-				<Turn
-					turn={turn}
-					index={index}
-					block={model.injectBlock(record, turn, index)}
-					topicCreatedAt={record.createdAt}
-				/>
-			))}
+			{turns.map((turn, index) => {
+				const isLatest = index === turns.length - 1;
+				return (
+					<Turn
+						turn={turn}
+						showImages={model.options.showImages}
+						index={index}
+						block={model.injectBlock(record, turn, index)}
+						sendAction={isLatest && canInject ? "inject" : undefined}
+						sendKey={isLatest && canInject ? model.injectKey : undefined}
+						topicCreatedAt={record.createdAt}
+					/>
+				);
+			})}
 			{model.composer && <Composer model={model} composer={model.composer} />}
 		</col>
 	);
@@ -234,7 +258,7 @@ function Actions(props: { readonly model: BtwHistoryModel; readonly record: BtwH
 	return (
 		<row key="actions" role="omp.actions" align="center" gap="sm">
 			{running && <Button label="Stop answer" act="stop" shortcut={hides ? "x" : cancelKey} />}
-			{model.canInject(record) && <Button label="Inject into main" act="inject" shortcut={model.injectKey} />}
+			{model.canInject(record) && <Button label="Send as steer" act="inject" shortcut={model.injectKey} />}
 			{model.canBranch(record) && <Button label="Branch to chat" act="branch" shortcut="b" />}
 			{model.canCopy(record) && [
 				<Button label={copied ? "Copy again" : "Copy answer"} act="copy-answer" shortcut="c" />,

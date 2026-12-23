@@ -6,7 +6,7 @@
  * there). The terminal's board is `./swarm-panes`.
  */
 import { type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
-import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import { flattenLine } from "@oh-my-pi/pi-utils";
 import {
 	buildSwarmBoardRows,
 	plainText,

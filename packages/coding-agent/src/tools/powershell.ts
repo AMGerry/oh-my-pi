@@ -9,6 +9,7 @@ import {
 	parsePowerShellCommandLine,
 	powerShellEdition,
 	resolvePowerShellHost,
+	utf8PowerShellScript,
 } from "../exec/powershell";
 import powershellDescription from "../prompts/tools/powershell.md" with { type: "text" };
 import type { ToolSession } from ".";
@@ -124,7 +125,7 @@ export class PowerShellTool implements AgentTool<typeof powershellSchema, PowerS
 
 		if (signal?.aborted) throw new ToolError("Command cancelled");
 		const child = Bun.spawn({
-			cmd: [host, ...POWERSHELL_ARGS, command],
+			cmd: [host, ...POWERSHELL_ARGS, utf8PowerShellScript(command)],
 			cwd,
 			env: { ...process.env },
 			stdin: "ignore",

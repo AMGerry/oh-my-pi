@@ -14,10 +14,10 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { flattenLine, stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
+import { stripControl } from "@oh-my-pi/pi-tui/text/sanitize";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { formatCount, formatDuration } from "@oh-my-pi/pi-utils";
+import { flattenLine, formatCount, formatDuration } from "@oh-my-pi/pi-utils";
 import { type SwarmTrayMember, type SwarmTrayModel, type SwarmTraySwarm, TRAY_MEMBERS } from "../../dock/swarm-tray";
 import { keyLabel } from "../../keys/hints";
 import { termOf } from "../messages/fill";

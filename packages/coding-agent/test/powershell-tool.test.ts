@@ -164,6 +164,14 @@ describe("powershell tool", () => {
 		expect(result.details?.exitCode).toBe(0);
 	});
 
+	it.skipIf(process.platform !== "win32")("keeps leading param blocks, using statements and error lines intact", async () => {
+		const tool = PowerShellTool.createIf(session)!;
+		const run = async (command: string): Promise<string> => textOf(await tool.execute("powershell-test", { command }));
+		expect(await run("# note\nparam([string]$who = 'du')\n\"hi $who\"")).toContain("hi du");
+		expect(await run("using namespace System.Text\n[StringBuilder]::new('built').ToString()")).toContain("built");
+		expect(await run("$x = 1\ntry { throw 'x' } catch { \"line $($_.InvocationInfo.ScriptLineNumber)\" }")).toContain("line 2");
+	});
+
 	it.skipIf(process.platform !== "win32")("reports a nonzero exit without throwing", async () => {
 		const tool = PowerShellTool.createIf(session)!;
 		const result = await tool.execute("powershell-test", { command: "exit 3" });

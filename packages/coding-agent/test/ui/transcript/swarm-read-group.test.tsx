@@ -296,6 +296,29 @@ describe("a swarm_read group", () => {
 	});
 });
 
+describe("a transcript repair of board reads", () => {
+	test("keeps unchanged reads and labels new and changed ones from their results", () => {
+		const group = twoReads();
+		const [first] = group.entries();
+		group.beginRepair();
+		group.updateArgs(ARGS_A, "a", first!.timestamp);
+		group.updateResult(RESULT_A, false, "a");
+		group.updateArgs(ARGS_B, "b");
+		group.updateResult(REFUSED, false, "b");
+		group.updateArgs(ARGS_B, "c");
+		group.updateResult(RESULT_B, false, "c");
+		expect(group.entries()).toHaveLength(2);
+		group.finishRepair();
+
+		const [a, b, c] = group.entries();
+		expect(a).toBe(first);
+		expect(a!.path).toBe(LABEL_A);
+		expect(b).toMatchObject({ status: "error", contentText: expect.stringContaining(REFUSAL) });
+		expect(c).toMatchObject({ status: "success", path: LABEL_B });
+		expect(shot(group).props).toMatchObject({ name: "swarm_read", title: "Swarm read" });
+	});
+});
+
 describe("ordinary read groups", () => {
 	function fileReads(count: number): ReadGroup {
 		const group = new ReadGroup();

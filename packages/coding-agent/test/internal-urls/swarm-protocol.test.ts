@@ -182,7 +182,6 @@ describe("swarm:// registration", () => {
 			ruleCount: 0,
 			securityEnabled: false,
 			settingsApproval: false,
-			outReplies: false,
 			subagent: false,
 		};
 		const lines = router()

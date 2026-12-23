@@ -90,7 +90,7 @@ describe("task description and the bundled swarm member agent", () => {
 
 		expect(tool.description).toContain("- `task`: General-purpose task agent");
 		expect(tool.description).toContain("- `swarm`: The user's own swarm persona");
-		expect(tool.description).toContain("- `m1`:");
+		expect(tool.description).toContain("- `m1` (configured models: `b/y`;");
 		expect(tool.description).not.toContain(`\`${SWARM_MEMBER_AGENT}\``);
 		expect(tool.description).not.toContain(member.description);
 	});

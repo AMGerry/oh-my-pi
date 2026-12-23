@@ -1764,6 +1764,26 @@ async fn quoted_heredoc_in_chain_runs_via_single_path() {
 	assert!(!output.contains("unterminated"));
 }
 
+/// Regression for #23554: an EXIT trap set in a chain, directly or through
+/// `command` / `builtin`, runs after the whole chain, not after its segment.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn exit_trap_in_chain_runs_after_the_chain() {
+	let root = unique_temp_dir("trap-chain");
+	let minimizer = printf_minimizer(&root.join("minimizer.toml"), None);
+	for command in [
+		"trap 'echo EXIT' EXIT ; echo start ; echo end",
+		"command trap 'echo EXIT' EXIT ; echo start ; echo end",
+		"builtin trap 'echo EXIT' EXIT ; echo start ; echo end",
+	] {
+		let (result, output) =
+			run_command_capture(command, None, Some(minimizer.clone()), CancelToken::default()).await;
+		assert_eq!(result.exit_code, Some(0), "{command}");
+		assert_eq!(output, "start\nend\nEXIT\n", "{command}");
+	}
+	let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Regression: a `&&` / `;` chain whose later pipeline stage is a compound
 /// command (`while … done`) must execute instead of failing with
 /// "omp-natives:command: syntax error at end of input". The segmented chain
@@ -3196,7 +3216,13 @@ async fn pipe_tap_names_a_loop_body_s_files_by_one_trace_node() {
 	);
 	let node = streams[0].node.expect("the first file names its command");
 	assert_eq!(streams[1].node, Some(node), "both iterations ran one command");
-	assert_eq!(traced_text(&trace.snapshot(), node), "echo $i > \"$dir/f$i\"");
+	let snapshot = trace.snapshot();
+	assert_eq!(traced_text(&snapshot, node), "echo $i > \"$dir/f$i\"");
+	assert_eq!(
+		snapshot.units[node.unit as usize].nodes[node.node.0 as usize].k,
+		crate::bash::event::NodeKind::Simple,
+		"the command a step selects, not the pipeline or list of the same span"
+	);
 	assert!(
 		streams
 			.iter()

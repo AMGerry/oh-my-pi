@@ -21,8 +21,7 @@
  * `swarm` (`src/ui/styles/tools/swarm.ts`), from `term.swarm`.
  */
 import { type } from "@oh-my-pi/omptype";
-import { formatCount } from "@oh-my-pi/pi-utils";
-import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import { flattenLine, formatCount } from "@oh-my-pi/pi-utils";
 import { modelLabel } from "../../swarm/display";
 import { cleanText } from "./agent-common";
 import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";

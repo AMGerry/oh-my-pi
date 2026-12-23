@@ -14,15 +14,26 @@ import * as path from "node:path";
 /** Process-scoped flags for a non-interactive, policy-bypassed PowerShell run. */
 export const POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"] as const;
 
+/**
+ * `script` with its output switched to UTF-8: a host otherwise writes redirected output in the console's code page.
+ * The switch shares the script's first line, so error positions keep their line numbers. A script opening with
+ * `using`, `param` or an attribute runs as written, because PowerShell requires those first.
+ */
+export function utf8PowerShellScript(script: string): string {
+	const code = script.replace(/^(?:\s+|#(?!>)[^\n]*(?:\n|$)|<#[\s\S]*?#>)+/, "");
+	if (/^(?:using\s|param\s*\(|\[[A-Za-z.]+\s*\([^\]]*\)\]\s*(?:param|\[))/i.test(code)) return script;
+	return `try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; ${script}`;
+}
+
 /** Display facts about a resolved host executable. */
-export interface PowerShellEdition {
+export type PowerShellEdition = {
 	/** Executable file name, e.g. `powershell.exe`. */
 	executable: string;
 	/** `PowerShell 7` or `Windows PowerShell 5.1`. */
 	name: string;
 	/** Windows PowerShell 5.1 lacks PowerShell 7 syntax such as `&&`, `||`, `?:` and `??`. */
 	windowsPowerShell: boolean;
-}
+};
 
 export function powerShellEdition(host: string): PowerShellEdition {
 	const executable = path.win32.basename(host);
